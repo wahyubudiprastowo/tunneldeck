@@ -25,6 +25,8 @@ kept because the PATH shim and the in-place upgrade path live there.
   creates shortcuts, registers `TunnelDeck-Keeper` and repairs the PATH shims;
   the macOS DMG is built from `build-macos-tunneldeck.sh --dmg`. Both are
   attached to the GitHub release.
+- **Cross-platform CI.** The unit suite runs on Windows, macOS and Linux for
+  pushes and pull requests.
 - **Linux documentation.** `docs/LINUX.md` describes the terminal lane, the
   systemd units and the current dashboard gap.
 

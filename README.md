@@ -3,6 +3,7 @@
 [![Version](https://img.shields.io/badge/version-6.0.0-6b8cff?style=flat-square)](#)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg?style=flat-square)](https://opensource.org/licenses/MIT)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078d4?style=flat-square)](#)
+[![Tests](https://github.com/wahyubudiprastowo/tunneldeck/actions/workflows/tests.yml/badge.svg)](https://github.com/wahyubudiprastowo/tunneldeck/actions/workflows/tests.yml)
 
 TunnelDeck is a local egress controller. It keeps one loopback proxy on
 `127.0.0.1:41990`, and that proxy can leave through Cloudflare WARP, an Xray
@@ -20,7 +21,7 @@ ship it as your own work.
 | Platform | Installer | Notes |
 | --- | --- | --- |
 | Windows 10/11 x64 | [TunnelDeck-6.0.0-Setup.exe](https://github.com/wahyubudiprastowo/tunneldeck/releases/download/v6.0.0/TunnelDeck-6.0.0-Setup.exe) | Copies the app, creates Desktop/Start Menu shortcuts, registers the `TunnelDeck-Keeper` logon task and rewrites the `opencode` shims. Unsigned, so SmartScreen shows a prompt. |
-| macOS 13+ (Apple silicon) | [TunnelDeck-6.0.0.dmg](https://github.com/wahyubudiprastowo/tunneldeck/releases/download/v6.0.0/TunnelDeck-6.0.0.dmg) | Drag `TunnelDeck.app` to Applications. Unsigned: right-click the app and choose **Open** the first time. |
+| macOS 12+ (Apple silicon) | [TunnelDeck-6.0.0.dmg](https://github.com/wahyubudiprastowo/tunneldeck/releases/download/v6.0.0/TunnelDeck-6.0.0.dmg) | Drag `TunnelDeck.app` to Applications. Ad-hoc signed but not notarized; right-click and choose **Open** the first time. |
 | Linux (systemd) | [install.sh](https://raw.githubusercontent.com/wahyubudiprastowo/tunneldeck/main/install.sh) | Terminal lane: Cloudflare WARP, systemd keeper/guard and an `opencode` shim. The desktop dashboard is Windows/macOS only for now. |
 
 All releases: [github.com/wahyubudiprastowo/tunneldeck/releases](https://github.com/wahyubudiprastowo/tunneldeck/releases).
@@ -29,16 +30,18 @@ All releases: [github.com/wahyubudiprastowo/tunneldeck/releases](https://github.
 
 - **TunnelDeck identity** — new name, hexagon-`T` mark and dashboard header on
   both platforms; installer, tasks, modules and docs renamed.
-- **Windows Setup EXE and macOS DMG** — signed builds are not available yet, but
-  both installers are produced from the same source tree as the app.
+- **Windows Setup EXE and macOS DMG** — both installers are produced from this
+  source tree. macOS is ad-hoc signed but not notarized; Windows has no
+  Authenticode signature yet.
 - **WARP egress probe and self-heal** — the keeper probes the real handshake
   through the local SOCKS port at most every 60 seconds. A hard connection
   timeout restarts the engine immediately with a rotated wgcf key; softer errors
   need two consecutive failures.
 - **Linux installer refreshed** — same TunnelDeck banner and repo URLs, terminal
   lane unchanged.
-- **Deterministic test suite** — 350 tests on macOS, platform-specific registry
-  and scheduler tests are skipped instead of failing on the wrong OS.
+- **Cross-platform test suite** — 351 unit tests, with Windows-specific registry
+  and scheduler tests skipped on other operating systems and CI runs on all
+  three supported desktop platforms.
 
 ## What it does
 
