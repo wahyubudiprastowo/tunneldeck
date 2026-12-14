@@ -1,0 +1,10 @@
+{
+  "src/macos_dashboard.py": "d21d55eaf1dc7946f64482a2d0204f808681239255f4fcf4b548a93ed6788cf5",
+  "src/macos_doctor.py": "25ceefcd46d032a6e17f0dda7b827b52f95c5aa5304002a420e507091ad7f7db",
+  "src/macos_integration.py": "911fc9eee6ac2c5147f374ed8ba925b34cd01852b2153e00f6410a3b4e3969b4",
+  "src/macos_network.py": "0d6806bd72e27cc6ce363cc752ea83a7d009f251bb07a5a0a4d7ba263beec5d7",
+  "src/macos_service.py": "e8c15e768685294d52a4cd61d724f26773e8098ef08eb216f676b9cb20b39203",
+  "src/macos_transport_lab.py": "82a1b370af83dd24bafcbb31fdc6f37cd20dbab373db4c2201abaebdd9bbb678",
+  "src/macos_tunnel_status.py": "10e60b8208c83913e88a154a857f3e25c3e94debde9ecbfcd5909959ef05cf53",
+  "src/ui/macos_dashboard.html": "9815d5e1fdddf3a90eb77ddc52cf84b31ab29ffc0b83e630db1eac355a04c738"
+}

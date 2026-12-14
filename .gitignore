@@ -1,0 +1,30 @@
+# Build output
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Build artifacts
+build/
+dist/
+*.spec
+*.exe.new
+*.exe~RF*.TMP
+
+# OS metadata
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+.DS_Store
+
+# IDE & editors
+.vscode/
+.idea/
+*.swp
+
+# Deprecated single-purpose binary
+OpencodeUnlimited-*.exe
+TunnelDeck-Legacy.exe
+
+# Local virtual environment
+.venv/

@@ -1,0 +1,880 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'unsafe-eval'; img-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>TunnelDeck — Windows</title><style>
+  :root {
+    --bg: #08090b;
+    --surface: #0c0d10;
+    --surface-2: #121418;
+    --surface-3: #181b20;
+    --line: #1c1f25;
+    --line-2: #272b33;
+    --text: #e7e9ee;
+    --text-2: #a3a9b4;
+    --text-3: #6b7280;
+    --ok: #37d39b;
+    --warn: #e0b23c;
+    --bad: #f0616d;
+    --info: #6ea8ff;
+    --r: 8px;
+    --r-sm: 6px;
+    --mono: "Cascadia Mono", "JetBrains Mono", ui-monospace, Consolas, monospace;
+    --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:13px/1.5 var(--sans);min-width:340px}
+  header{height:58px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 22px;background:var(--surface)}
+  .brand{display:flex;gap:11px;align-items:center}
+  .mark{display:grid;place-items:center;width:34px;height:34px}
+  .mark svg{display:block;width:34px;height:34px}
+  .deck-accent{color:#69EBC7}
+  .brand strong{font-size:15px}
+  .sub{font-size:11px;color:var(--text-2)}
+  .tag{font-size:10px;border:1px solid var(--line-2);padding:4px 8px;border-radius:5px;color:var(--text-2);white-space:nowrap}
+  .layout{display:grid;grid-template-columns:210px minmax(0,1fr);min-height:calc(100vh - 58px)}
+  aside{padding:20px 14px;border-right:1px solid var(--line);background:var(--surface)}
+  aside button{width:100%;text-align:left;margin-bottom:6px}
+  main{padding:24px;min-width:0}
+  h1{font-size:24px;margin:0 0 4px;letter-spacing:-.03em}
+  h2{font-size:13px;margin:0 0 12px;font-weight:600}
+  p{margin:0 0 14px;color:var(--text-2)}
+  .caption{font-size:11px;color:var(--text-3);text-transform:uppercase;letter-spacing:.09em;margin:0 0 10px}
+  .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0 14px}
+  .panel,.metric{background:var(--surface);border:1px solid var(--line-2);border-radius:var(--r);padding:16px}
+  .metric strong{font:600 25px var(--mono);display:block;margin:4px 0 8px}
+  .bar{height:5px;border-radius:5px;background:var(--surface-3);overflow:hidden;margin:10px 0 6px}
+  .bar span{display:block;height:100%;width:0;background:var(--info);transition:width .2s}
+  .panel{margin-bottom:12px}
+  .split{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .item{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);padding:8px 0}
+  .item:last-child{border:0}
+  .item span:last-child{text-align:right;overflow-wrap:anywhere;max-width:65%}
+  .ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+  button,input,select{font:inherit;border:1px solid var(--line-2);border-radius:var(--r-sm);padding:8px 12px;color:var(--text);background:var(--surface-2)}
+  button{cursor:pointer}
+  button:hover:not(:disabled),button.active{background:var(--surface-3);border-color:var(--info)}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  button.primary{background:#182942;border-color:#334e76;color:#c4dcff}
+  input,select{width:100%;margin:6px 0 10px;user-select:text}
+  .actions{display:flex;gap:8px;flex-wrap:wrap}
+  .notice{color:var(--text-2);font-size:12px;min-height:18px;margin:10px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+  pre{white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.6 var(--mono);color:var(--text-2);max-height:58vh;overflow:auto;user-select:text}
+  .hidden{display:none}
+  .data-table{border-collapse:collapse;width:100%;margin:10px 0;text-align:left;font-size:12px}
+  .data-table th,.data-table td{border-bottom:1px solid var(--line);padding:8px 6px;text-align:left}
+  .data-table th{color:var(--text-3);font-weight:600}
+  .pill{display:inline-block;padding:2px 7px;border-radius:99px;font-size:10px;border:1px solid var(--line-2);color:var(--text-2);white-space:nowrap}
+  .pill.ok{color:var(--ok);border-color:#204d3d;background:#0e241d}
+  .pill.warn{color:var(--warn);border-color:#534218;background:#241c09}
+  .pill.info{color:var(--info);border-color:#284573;background:#101c30}
+  .pill.bad{color:var(--bad);border-color:#5b232a;background:#260d11}
+  .mono{font-family:var(--mono);font-size:11px}
+  .mini{padding:4px 9px;font-size:11px}
+  .stat-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px;margin-bottom:10px}
+  .stat-chip{background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-sm);padding:8px 10px}
+  .stat-chip .k{font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--text-3);margin-bottom:2px}
+  .stat-chip .v{font-size:12px;font-family:var(--mono);color:var(--text);word-break:break-word}
+  .mode-bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+  .mode-btn{padding:6px 10px;font-size:12px;border-radius:var(--r-sm)}
+  .mode-btn.is-active{background:#0e2a21;border-color:var(--ok);color:#8af5cb;box-shadow:0 0 0 1px rgba(55,211,155,.25)}
+  .eng-row{padding:8px 0;border-bottom:1px solid var(--line)}
+  .eng-row:last-of-type{border-bottom:0;padding-bottom:0}
+  .eng-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+  .eng-title{font-weight:600;font-size:12px}
+  .compact-input{padding:5px 8px;font-size:11px;margin:4px 0 6px}
+  details.fold{margin-top:8px;border-top:1px solid var(--line);padding-top:8px}
+  details.fold summary{cursor:pointer;font-size:12px;color:var(--text-2);user-select:none}
+  .form-row{display:grid;grid-template-columns:2fr 72px 86px;gap:6px}
+  .inline-form{display:flex;gap:6px;align-items:center}
+  .inline-form input{flex:1;margin:0}
+  .glass-hero{
+    position:relative;overflow:hidden;
+    border-radius:14px;padding:16px 18px;margin-bottom:18px;
+    background:linear-gradient(135deg,rgba(32,54,88,.48) 0%,rgba(16,21,30,.72) 55%,rgba(22,48,42,.42) 100%);
+    -webkit-backdrop-filter:blur(18px) saturate(150%);
+    backdrop-filter:blur(18px) saturate(150%);
+    border:1px solid rgba(130,175,245,.22);
+    box-shadow:0 12px 32px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.10);
+  }
+  .glass-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+  .glass-cards{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .glass-card{
+    background:rgba(12,15,22,.56);
+    -webkit-backdrop-filter:blur(12px);
+    backdrop-filter:blur(12px);
+    border:1px solid rgba(255,255,255,.09);
+    border-radius:10px;padding:14px 16px;
+  }
+  .glass-card.tunnel{border-color:rgba(55,211,155,.26);background:rgba(12,24,22,.52)}
+  .glass-label{font-size:10px;letter-spacing:.10em;text-transform:uppercase;color:var(--text-2);margin-bottom:6px}
+  .glass-ip{font:700 22px/1.2 var(--mono);color:#f3f6fc;letter-spacing:-.02em;word-break:break-all}
+  .glass-card.tunnel .glass-ip{color:#7af0c4}
+  .glass-sub{font-size:11px;color:var(--text-2);margin-top:6px}
+  @media(max-width:820px){.layout{grid-template-columns:160px minmax(0,1fr)}.split,.glass-cards{grid-template-columns:1fr}}
+</style></head>
+<body>
+<header>
+  <div class="brand">
+    <div class="mark" aria-hidden="true">
+      <svg viewBox="0 0 120 128" xmlns="http://www.w3.org/2000/svg">
+        <defs><linearGradient id="tdmark" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#66F4CE"/><stop offset="100%" stop-color="#159CDE"/></linearGradient></defs>
+        <path d="M60 4 L112 34 L112 94 L60 124 L8 94 L8 34 Z" fill="none" stroke="url(#tdmark)" stroke-width="7" stroke-linejoin="round"/>
+        <path d="M31 40 H89 M60 40 V95" fill="none" stroke="#73F4D0" stroke-width="11" stroke-linecap="round"/>
+        <path d="M77 57 L95 67 L95 84 L77 95" fill="none" stroke="#249FCB" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="60" cy="96" r="6" fill="#73F4D0"/>
+      </svg>
+    </div>
+    <div><strong>Tunnel<span class="deck-accent">Deck</span> <span class="tag">Windows</span></strong><div class="sub">Stable Tunnel &amp; Per-App Proxy Controller</div></div>
+  </div>
+  <span class="tag" id="connection">Connecting…</span>
+</header>
+<div class="layout">
+  <aside>
+    <div class="caption">Workspace</div>
+    <button class="active" id="navOverview">Overview</button>
+    <button id="navTunnels">Tunnels &amp; Proxy</button>
+    <button id="navApps">App Launcher</button>
+    <button id="navDiag">Network &amp; Diagnostics</button>
+    <button id="navLogs">Logs</button>
+    <div class="caption" style="margin-top:24px">Routing Scope</div>
+    <p class="sub" id="sideScope">Checking…</p>
+  </aside>
+  <main>
+    <div class="glass-hero">
+      <div class="glass-head">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <strong style="font-size:13px;letter-spacing:.01em">Live IP Separation</strong>
+          <span class="pill" id="heroDiffBadge">Checking IP…</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px">
+          <span class="sub" id="heroIpTime">—</span>
+          <button id="btnHeroRefreshIp" class="mini primary">Refresh IP</button>
+        </div>
+      </div>
+      <div class="glass-cards">
+        <div class="glass-card">
+          <div class="glass-label">IP Lokal PC (Direct)</div>
+          <div class="glass-ip" id="heroDirectIp">—</div>
+          <div class="glass-sub" id="heroDirectSub">Koneksi langsung PC / VPN lokal</div>
+        </div>
+        <div class="glass-card tunnel">
+          <div class="glass-label">IP Tunnel / Proxy (:41990 &amp; OpenCode)</div>
+          <div class="glass-ip" id="heroProxyIp">—</div>
+          <div class="glass-sub" id="heroProxySub">Memeriksa tunnel aktif…</div>
+        </div>
+      </div>
+    </div>
+
+    <section id="secOverview">
+      <h1>Overview</h1>
+      <p>System health, proxy daemon status, and active routing scope.</p>
+      <div class="metrics">
+        <div class="metric"><div class="caption">CPU</div><strong id="cpu">—</strong><div class="bar"><span id="cpuBar"></span></div><div class="sub">System-wide</div></div>
+        <div class="metric"><div class="caption">Memory</div><strong id="ram">—</strong><div class="bar"><span id="ramBar"></span></div><div class="sub" id="ramNote">—</div></div>
+        <div class="metric"><div class="caption">Disk</div><strong id="disk">—</strong><div class="bar"><span id="diskBar"></span></div><div class="sub" id="diskNote">—</div></div>
+      </div>
+      <div class="split">
+        <div class="panel">
+          <h2>System</h2>
+          <div class="item"><span>OS</span><span id="os">—</span></div>
+          <div class="item"><span>Architecture</span><span id="arch">—</span></div>
+          <div class="item"><span>Python</span><span id="python">—</span></div>
+        </div>
+        <div class="panel">
+          <h2>TunnelDeck Proxy</h2>
+          <div class="item"><span>Keeper (Scheduled Task)</span><span id="ovLoaded">—</span></div>
+          <div class="item"><span>Proxy Endpoint</span><span id="ovPort">—</span></div>
+          <div class="item"><span>Active Tunnel</span><span id="ovMode">—</span></div>
+          <div class="item"><span>Routing Scope</span><span id="ovScope">—</span></div>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>Routing &amp; Local PC Scope Guide</h2>
+        <p id="ovScopeDetail">Loading…</p>
+        <div class="item"><span><strong>Per-App Mode</strong> (Tor / SSH -D / Custom / WARP: isolated)</span><span class="sub">Only OpenCode (:41988) and apps launched via App Launcher (:41990) get a different IP. Your local PC and any local/office VPN keep their normal connection.</span></div>
+        <div class="item"><span><strong>Host-Wide Mode</strong> (WARP: tun / netsh Kill-Switch)</span><span class="sub">Affects your entire local PC across all apps and may override local routes or disconnect other VPN clients.</span></div>
+      </div>
+    </section>
+
+    <section id="secTunnels" class="hidden">
+      <h1>Tunnels &amp; Proxy</h1>
+      <p>Pick your upstream tunnel in one bar, manage user-space engines safely alongside Global Secure Access, and configure backup routes.</p>
+
+      <div class="panel">
+        <div class="eng-head">
+          <h2 style="margin:0">Proxy Daemon &amp; Active Tunnel</h2>
+          <div class="actions">
+            <button id="btnSvcRefresh" class="mini">Refresh</button>
+            <button id="btnSvcStart" class="mini primary">Start</button>
+            <button id="btnSvcRestart" class="mini">Restart</button>
+            <button id="btnSvcStop" class="mini">Stop</button>
+            <button id="btnWireRelay" class="mini">Wire Relay</button>
+            <button id="btnUnwireRelay" class="mini">Unwire Relay</button>
+          </div>
+        </div>
+        <div class="stat-strip">
+          <div class="stat-chip"><div class="k">Keeper Task</div><div class="v" id="svcState">—</div></div>
+          <div class="stat-chip"><div class="k">App Proxy Port</div><div class="v" id="svcPort">—</div></div>
+          <div class="stat-chip"><div class="k">Model Relay</div><div class="v" id="svcRelay">—</div></div>
+          <div class="stat-chip"><div class="k">Active Tunnel</div><div class="v" id="tunMode">—</div></div>
+        </div>
+
+        <div id="conflictBanner" class="panel hidden" style="margin:8px 0;padding:10px 12px;border-color:var(--warn);background:#241c09">
+          <strong style="color:var(--warn)">Local PC &amp; VPN Route Conflict</strong>
+          <p id="conflictMsg" style="margin:4px 0 8px;color:var(--text)"></p>
+          <div class="actions">
+            <button id="btnFixWarpIso" class="mini primary">Switch WARP to Isolated (:40000)</button>
+            <button id="btnFixWarpDisc" class="mini">Disconnect WARP App (Restore Local PC &amp; Tunnel)</button>
+          </div>
+        </div>
+
+        <div class="mode-bar">
+          <button id="btnModeWarpUs" class="mode-btn">WARP User-Space :40080 ★</button>
+          <button id="btnModeXray" class="mode-btn">Xray :40081</button>
+          <button id="btnModeSingbox" class="mode-btn">sing-box :40082</button>
+          <button id="btnModeTor" class="mode-btn">Tor :9050</button>
+          <button id="btnModeI2p" class="mode-btn">I2P :4444</button>
+          <button id="btnModeSsh" class="mode-btn">SSH -D</button>
+          <button id="btnModeWarp" class="mode-btn">WARP App</button>
+          <span style="flex:1"></span>
+          <button id="btnHop" class="mini primary">Renew IP Now</button>
+          <button id="btnCheckIp" class="mini">Verify IP</button>
+        </div>
+        <div id="svcNote" class="notice" style="margin-top:6px"></div>
+        <div id="tunNote" class="notice" style="margin-top:2px"></div>
+      </div>
+
+      <div class="split">
+        <div class="panel">
+          <h2>Tunnel Engines &amp; Bridges</h2>
+
+          <div class="eng-row">
+            <div class="eng-head">
+              <span class="eng-title">WARP User-Space (sing-box :40080)</span>
+              <span id="engWarpUs" class="mono sub">—</span>
+            </div>
+            <div class="actions">
+              <button id="btnWuStart" class="mini">Start</button>
+              <button id="btnWuStop" class="mini">Stop</button>
+              <button id="btnWuNewKey" class="mini">New wgcf Key</button>
+            </div>
+          </div>
+
+          <div class="eng-row">
+            <div class="eng-head">
+              <span class="eng-title">Xray WireGuard (:40081 IPv4)</span>
+              <span id="engXray" class="mono sub">—</span>
+            </div>
+            <div class="inline-form">
+              <input id="xrayConfigPath" class="compact-input" placeholder="Optional custom JSON path (blank = WARP WireGuard)" spellcheck="false"/>
+              <button id="btnXrayStart" class="mini">Start</button>
+              <button id="btnXrayStop" class="mini">Stop</button>
+            </div>
+          </div>
+
+          <div class="eng-row">
+            <div class="eng-head">
+              <span class="eng-title">sing-box Profile (:40082)</span>
+              <span id="engSingbox" class="mono sub">—</span>
+            </div>
+            <div class="inline-form">
+              <input id="singboxConfigPath" class="compact-input" placeholder="Path to sing-box JSON (Hysteria2/TUIC/VLESS/Reality/SS/WireGuard)" spellcheck="false"/>
+              <button id="btnSingboxStart" class="mini">Start</button>
+              <button id="btnSingboxStop" class="mini">Stop</button>
+            </div>
+          </div>
+
+          <div class="eng-row">
+            <div class="eng-head">
+              <span class="eng-title">Tor (:9050) · <span id="tunTorRenew" style="font-weight:400;color:var(--text-2)">—</span></span>
+              <span id="tunTor" class="mono sub">—</span>
+            </div>
+            <div class="actions" style="margin-bottom:6px">
+              <button id="btnTorStart" class="mini">Start</button>
+              <button id="btnTorStop" class="mini">Stop</button>
+              <button id="btnTorRotate" class="mini">New Circuit</button>
+              <button id="btnTorRenewNow" class="mini">Seamless Renew Now</button>
+            </div>
+            <div class="eng-head" style="margin-bottom:4px">
+              <span class="sub">Bridges (<span id="engBridge" class="mono">—</span>)</span>
+              <div class="actions">
+                <button id="btnBrDirect" class="mini">Direct</button>
+                <button id="btnBrSnowflake" class="mini">Snowflake</button>
+                <button id="btnBrObfs4" class="mini">Apply obfs4</button>
+              </div>
+            </div>
+            <input id="torBridgeLines" class="compact-input" placeholder="obfs4 IP:PORT FINGERPRINT cert=... iat-mode=0" spellcheck="false"/>
+          </div>
+
+          <div class="eng-row">
+            <div class="eng-head">
+              <span class="eng-title">I2P Router (i2pd :4444 / :4447)</span>
+              <span id="engI2p" class="mono sub">—</span>
+            </div>
+            <div class="actions">
+              <button id="btnI2pStart" class="mini">Start</button>
+              <button id="btnI2pStop" class="mini">Stop</button>
+            </div>
+          </div>
+
+          <details class="fold">
+            <summary>Official Cloudflare WARP App (Windows Client) — <span id="tunWarp" class="mono">—</span></summary>
+            <div class="item" style="margin-top:6px"><span>WARP Local IPv6</span><span id="tunWarpV6" class="mono">—</span></div>
+            <div class="actions" style="margin-top:6px">
+              <button id="btnWarpConn" class="mini">Connect App</button>
+              <button id="btnWarpDisc" class="mini">Disconnect App</button>
+              <button id="btnCleanEp" class="mini">Clean Endpoint</button>
+            </div>
+          </details>
+          <div id="engNote" class="notice"></div>
+        </div>
+
+        <div class="panel">
+          <h2>Backup Proxies, Guardrails &amp; Kill-Switch</h2>
+
+          <div class="eng-row">
+            <div class="eng-head">
+              <span class="eng-title">Custom Upstream Proxy</span>
+              <span id="tunCustom" class="mono sub">—</span>
+            </div>
+            <div class="inline-form">
+              <input id="customProxy" class="compact-input" placeholder="socks5://127.0.0.1:10808 or http://host:port" spellcheck="false"/>
+              <button id="btnModeCustom" class="mini primary">Save &amp; Use</button>
+            </div>
+          </div>
+
+          <div class="eng-row">
+            <div class="eng-head">
+              <span class="eng-title">SSH -D Dynamic SOCKS5</span>
+              <span id="tunSsh" class="mono sub">—</span>
+            </div>
+            <div class="form-row">
+              <input id="sshTarget" class="compact-input" placeholder="ubuntu@your-vps-ip" spellcheck="false"/>
+              <input id="sshPort" class="compact-input" value="22" title="SSH Port"/>
+              <input id="sshLocalPort" class="compact-input" value="10880" title="Local SOCKS5 Port"/>
+            </div>
+            <div class="inline-form">
+              <input id="sshKey" class="compact-input" placeholder="Identity key path (optional, e.g. ~/.ssh/id_ed25519)" spellcheck="false"/>
+              <button id="btnSshStart" class="mini primary">Start SSH -D</button>
+              <button id="btnSshStop" class="mini">Stop</button>
+            </div>
+            <div id="backupNote" class="notice"></div>
+          </div>
+
+          <div class="eng-row">
+            <div class="eng-head"><span class="eng-title">Reconnect, Strict &amp; Auto IP Renewal</span></div>
+            <div class="stat-strip" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:8px">
+              <div class="stat-chip"><div class="k">Auto-Reconnect</div><div class="v" id="cfgAutoRec">—</div></div>
+              <div class="stat-chip"><div class="k">Strict Fail-Closed</div><div class="v" id="cfgStrict">—</div></div>
+              <div class="stat-chip"><div class="k">Auto IP Renew</div><div class="v" id="cfgTorRenew">—</div></div>
+              <div class="stat-chip"><div class="k">WARP App Scope</div><div class="v" id="cfgScope">—</div></div>
+            </div>
+            <div class="inline-form" style="margin-bottom:8px">
+              <input id="renewMinutes" class="compact-input" value="15" title="Auto IP renewal interval in minutes (1–1440)" placeholder="Minutes (1–1440)"/>
+              <button id="btnRenewApply" class="mini">Save Interval</button>
+              <button id="btnRenewNow" class="mini primary">Renew IP Now</button>
+            </div>
+            <div class="actions">
+              <button id="btnRecOn" class="mini">Reconnect ON</button>
+              <button id="btnRecOff" class="mini">Reconnect OFF</button>
+              <button id="btnStrictOn" class="mini">Strict ON</button>
+              <button id="btnStrictOff" class="mini">Strict OFF</button>
+              <button id="btnTorRenewOn" class="mini">Auto Renew ON</button>
+              <button id="btnTorRenewOff" class="mini">Auto Renew OFF</button>
+              <button id="btnScopeIso" class="mini">WARP: isolated</button>
+              <button id="btnScopeTun" class="mini">WARP: tun</button>
+            </div>
+            <div id="renewNote" class="notice"></div>
+            <div id="cfgNote" class="notice"></div>
+          </div>
+
+          <div class="eng-row">
+            <div class="eng-head">
+              <span class="eng-title">Host Firewall Kill-Switch (netsh)</span>
+              <span id="fwState" class="mono sub">—</span>
+            </div>
+            <p class="sub" style="margin:0 0 6px">Blocks direct outbound TCP 80/443 on the <strong>entire PC</strong>. Leave uninstalled for per-app-only routing alongside GSA.</p>
+            <div class="actions">
+              <button id="btnFwInstall" class="mini">Install Kill-Switch</button>
+              <button id="btnFwRemove" class="mini">Remove Kill-Switch</button>
+            </div>
+            <div id="fwNote" class="notice"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="split">
+        <div class="panel">
+          <h2>OpenCode Account Pool</h2>
+          <table class="data-table"><thead><tr><th>Label</th><th>ID</th><th>Status</th><th>Action</th></tr></thead><tbody id="acctRows"></tbody></table>
+          <div id="acctNote" class="notice"></div>
+        </div>
+        <div class="panel">
+          <h2>OpenCode Desktop Brand</h2>
+          <div class="item"><span>CLI</span><span id="ocCli">—</span></div>
+          <div class="item"><span>Desktop</span><span id="ocDesk">—</span></div>
+          <div class="item"><span>Brand State</span><span id="ocBrand">—</span></div>
+          <div class="actions" style="margin-top:10px">
+            <button id="btnBrandApply">Apply Desktop Brand</button>
+            <button id="btnBrandRestore">Restore Desktop Brand</button>
+          </div>
+          <div id="brandNote" class="notice"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="secApps" class="hidden">
+      <h1>Per-App &amp; CLI Launcher</h1>
+      <p>Apps &amp; CLI commands launched here route through TunnelDeck (:41990) using the tunnel IP. Everything else on your local PC keeps using your normal local connection.</p>
+      <div class="split">
+        <div class="panel">
+          <h2>Assign &amp; Launch Windows App (.exe)</h2>
+          <label for="appSelect">Installed Application</label>
+          <select id="appSelect"></select>
+          <label for="appArgs">Extra Launch Arguments (optional)</label>
+          <input id="appArgs" placeholder="" spellcheck="false"/>
+          <div class="actions">
+            <button id="btnAppRefresh">Refresh Apps</button>
+            <button id="btnAppAssign">Assign App</button>
+            <button id="btnAppAssignLaunch" class="primary">Assign &amp; Launch</button>
+            <button id="btnAppLaunch">Launch Once</button>
+            <button id="btnAppRelaunch">Relaunch via Proxy</button>
+          </div>
+          <div id="appNote" class="notice"></div>
+        </div>
+        <div class="panel">
+          <h2>Launch Specific CLI Command in Command Prompt</h2>
+          <label for="cliCmd">Command</label>
+          <input id="cliCmd" placeholder="opencode" value="opencode" spellcheck="false"/>
+          <label for="cliDir">Working Directory</label>
+          <input id="cliDir" placeholder="~/Documents" spellcheck="false"/>
+          <button id="btnCliLaunch" class="primary">Run in Command Prompt via Proxy</button>
+          <div id="cliNote" class="notice"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px">
+          <h2 style="margin:0">Assigned Apps (Multi-App Pool)</h2>
+          <div class="actions">
+            <button id="btnLaunchAll" class="primary">Launch All Assigned</button>
+            <button id="btnRelaunchAll">Relaunch All Assigned</button>
+          </div>
+        </div>
+        <table class="data-table">
+          <thead><tr><th>Application</th><th>Status &amp; Routing</th><th>PID(s)</th><th>RAM / CPU / Uptime</th><th>Actions</th></tr></thead>
+          <tbody id="assignedRows"></tbody>
+        </table>
+        <div id="assignedNote" class="notice"></div>
+      </div>
+
+      <div class="panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px">
+          <h2 style="margin:0">Live Running Apps &amp; Proxy Activity</h2>
+          <span class="sub" id="appStatsSummary">Checking…</span>
+        </div>
+        <table class="data-table">
+          <thead><tr><th>Running App / Process</th><th>Routing Mode</th><th>PID(s)</th><th>RAM / CPU / Uptime / Sockets</th><th>Quick Actions</th></tr></thead>
+          <tbody id="runningRows"></tbody>
+        </table>
+        <pre id="proxyRecentEvents" style="margin-top:10px;max-height:110px">No proxy events recorded yet.</pre>
+      </div>
+    </section>
+
+    <section id="secDiag" class="hidden">
+      <h1>Network &amp; Diagnostics</h1>
+      <div class="panel">
+        <h2>Interface &amp; Tunnel Inventory</h2>
+        <div class="actions">
+          <button id="btnNetSnap">Refresh Network</button>
+          <button id="btnLoopback">Test Local HTTP</button>
+          <button id="btnDoctor">Source Diagnostics</button>
+        </div>
+        <pre id="diagOut" style="margin-top:12px">Select an action above.</pre>
+      </div>
+    </section>
+
+    <section id="secLogs" class="hidden">
+      <h1>Application Logs</h1>
+      <div class="panel">
+        <div class="actions">
+          <button id="logKeeper">Keeper</button>
+          <button id="logRelay">Relay</button>
+          <button id="logProxy">Proxy</button>
+          <button id="logEngines">User-Space Engines</button>
+          <button id="logSsh">SSH Tunnel</button>
+          <button id="logTaskErr">Task stderr</button>
+        </div>
+        <pre id="logView" style="margin-top:12px">Select a log to view.</pre>
+      </div>
+    </section>
+  </main>
+</div>
+<script>
+const el=id=>document.getElementById(id), put=(id,v)=>{el(id).textContent=v};
+let ready=false, busy=false, ipBusy=false, actionLock=false;
+function withTimeout(p,ms){return new Promise((res,rej)=>{const t=setTimeout(()=>rej(new Error('Request timed out')),ms);Promise.resolve(p).then(v=>{clearTimeout(t);res(v)},e=>{clearTimeout(t);rej(e)})})}
+function applyHeroIP(r){
+  if(!r)return;
+  put('heroDirectIp',r.direct_ip||'Unavailable');
+  put('heroProxyIp',r.proxy_ip||(r.proxy_listening?'Timeout':'Offline'));
+  const m=(r.mode||'—').toUpperCase();
+  const port=r.proxy_port||41990;
+  put('heroDirectSub',r.direct_ip?'Koneksi langsung PC (tanpa proxy TunnelDeck)':'Direct lookup gagal / diblokir');
+  put('heroProxySub','Mode: '+m+' · Port 127.0.0.1:'+port+(r.proxy_listening?' (Listening)':' (Offline)'));
+  const b=el('heroDiffBadge');
+  if(r.different){b.className='pill ok';b.textContent='ISOLATED · IP SUDAH BERUBAH'}
+  else if(r.direct_ip&&r.proxy_ip){b.className='pill warn';b.textContent='SAME IP · BELUM BERUBAH'}
+  else if(!r.proxy_ip){b.className='pill bad';b.textContent=r.proxy_listening?'TUNNEL TIMEOUT':'PROXY OFFLINE'}
+  else{b.className='pill info';b.textContent='PROXY ONLY'}
+  put('heroIpTime','Updated '+new Date().toLocaleTimeString());
+}
+async function refreshHeroIP(){
+  if(!ready||ipBusy)return;
+  ipBusy=true;
+  const btn=el('btnHeroRefreshIp');
+  if(btn)btn.disabled=true;
+  try{
+    const r=await withTimeout(window.pywebview.api.check_egress_ip(),18000);
+    applyHeroIP(r);
+  }catch(e){
+    put('heroIpTime','IP check err');
+  }finally{
+    if(btn)btn.disabled=false;
+    ipBusy=false;
+  }
+}
+async function runAction(btnId,noteId,fn,after,ms){
+  if(actionLock){put(noteId,'Wait for the current action to finish…');return}
+  actionLock=true;
+  const b=btnId?el(btnId):null;
+  if(b)b.disabled=true;
+  try{
+    const r=await withTimeout(fn(),ms||40000);
+    if(noteId)put(noteId,(r&&r.message)||JSON.stringify(r));
+    if(after)await after();
+  }catch(e){
+    if(noteId)put(noteId,String(e));
+  }finally{
+    if(b)b.disabled=false;
+    actionLock=false;
+  }
+}
+function showView(sec,nav){
+  for(const [s,n] of [['secOverview','navOverview'],['secTunnels','navTunnels'],['secApps','navApps'],['secDiag','navDiag'],['secLogs','navLogs']]){
+    el(s).classList.toggle('hidden',s!==sec);
+    el(n).classList.toggle('active',n===nav);
+  }
+}
+el('navOverview').onclick=()=>showView('secOverview','navOverview');
+el('navTunnels').onclick=()=>{showView('secTunnels','navTunnels');refreshDeck()};
+el('navApps').onclick=()=>{showView('secApps','navApps');loadApps()};
+el('navDiag').onclick=()=>showView('secDiag','navDiag');
+el('navLogs').onclick=()=>{showView('secLogs','navLogs');loadLog('keeper')};
+
+async function refreshOverview(){
+  if(!ready||busy)return;
+  busy=true;
+  try{
+    const s=await withTimeout(window.pywebview.api.snapshot(),6000);
+    for(const k of ['cpu','ram','disk']){put(k,s[k].toFixed(1)+'%');el(k+'Bar').style.width=Math.max(0,Math.min(100,s[k]))+'%'}
+    put('ramNote',s.ram_total+' GiB total');put('diskNote',s.disk_free+' GiB free');
+    put('os',s.os+' '+s.os_version);put('arch',s.arch);put('python',s.python);
+    if(!el('cliDir').dataset.init){el('cliDir').value=s.home;el('cliDir').dataset.init='1'}
+    const ov=await withTimeout(window.pywebview.api.overview_summary(),5000);
+    put('ovLoaded',ov.service_loaded?'Loaded':'Stopped');
+    put('ovPort','http://127.0.0.1:'+ov.proxy_port+(ov.proxy_running?' (Listening)':' (Offline)'));
+    put('ovMode',(ov.mode||'warp').toUpperCase());
+    put('ovScope',ov.routing.scope);
+    put('ovScopeDetail',ov.routing.detail);
+    put('sideScope',ov.routing.scope);
+    put('connection','TunnelDeck · Active');
+  }catch(e){put('connection','Unavailable')}finally{busy=false}
+}
+
+function applyRenew(rn){
+  if(!rn)return;
+  const modeKey=String(rn.mode||'warp').toLowerCase();
+  const enabled=rn.auto_renew!==false;
+  const mins=rn.renew_minutes||15;
+  const rem=rn.seconds_remaining||0;
+  const supported=rn.supported!==false;
+  const noteEl=el('renewNote');
+  const setSupport=msg=>{if(noteEl&&noteEl.dataset.support!==msg){put('renewNote',msg);noteEl.dataset.support=msg}};
+  if(!enabled){put('tunTorRenew','OFF');put('cfgTorRenew','OFF');setSupport('Auto IP renewal is off.')}
+  else{
+    put('cfgTorRenew',supported?('ON · '+mins+'m · '+modeKey.toUpperCase()):('N/A · '+modeKey.toUpperCase()));
+    if(modeKey==='tor')put('tunTorRenew',rem>0?('Every '+mins+'m · next in '+fmtUptime(rem)+' (no disconnect)'):('ON · every '+mins+'m when Tor active'));
+    else put('tunTorRenew',supported?(rem>0?('Every '+mins+'m · next in '+fmtUptime(rem)):('Auto-renew every '+mins+'m')):('N/A for '+modeKey.toUpperCase()));
+    const rf=el('renewMinutes');
+    if(rf&&!rf.dataset.init){rf.value=String(mins);rf.dataset.init='1'}
+    setSupport(rn.support_note||'');
+  }
+}
+async function refreshRenew(){
+  if(!ready)return;
+  try{const r=await withTimeout(window.pywebview.api.renew_status(),8000);applyRenew(r)}catch(e){}
+}
+
+async function refreshDeck(){
+  if(!ready)return;
+  try{
+    const s=await withTimeout(window.pywebview.api.deck_status(),12000);
+    const svc=s.service||{};
+    put('svcState',svc.loaded?(svc.keeper_running?'Loaded & Running':'Loaded (starting…)'):'Stopped');
+    put('svcPort','127.0.0.1:'+svc.proxy_port+(svc.proxy_listening?' (Listening)':' (Not listening)'));
+    put('svcRelay','127.0.0.1:'+svc.relay_port+' · '+(svc.relay_wired?'Wired':'Unwired')+(svc.relay_listening?' (Listening)':' (Offline)'));
+    put('tunMode',(s.mode||'warp').toUpperCase());
+    const modeMap={warp:'btnModeWarp',tor:'btnModeTor',ssh:'btnModeSsh',custom:'btnModeCustom',warp_userspace:'btnModeWarpUs',xray:'btnModeXray',singbox:'btnModeSingbox',i2p:'btnModeI2p'};
+    for(const [k,id] of Object.entries(modeMap)){const b=el(id);if(b)b.classList.toggle('is-active',(s.mode||'')===k)}
+    put('tunWarp',s.warp.installed?(s.warp.connected?'Connected':'Disconnected ('+s.warp.state+')'):'Not installed');
+    put('tunWarpV6',s.warp.local_v6||'—');
+    put('tunTor',s.tor.running?(s.tor.target||'Running'):(s.tor.installed?'Stopped':'Not installed'));
+    const tr=s.tor||{};
+    applyRenew(s.renew||tr);
+    put('tunSsh',s.ssh.running?'Active (PID '+s.ssh.pid+', :'+s.ssh.local_port+')':(s.ssh.target?'Stopped':'Not configured'));
+    const cp=s.custom_proxy||{};
+    put('tunCustom',cp.target?(cp.target+(cp.reachable?' (Reachable)':' (Unreachable)')):'Not configured');
+    put('cfgAutoRec',s.config.auto_reconnect?'ON':'OFF');
+    put('cfgStrict',s.config.strict_proxy?'ON':'OFF');
+    put('cfgScope',s.egress.warp_scope||'tun');
+    put('fwState',s.firewall.detail||(s.firewall.installed?'Installed':'Not installed'));
+    const vc=s.vpn_conflict||{};
+    el('conflictBanner').classList.toggle('hidden',!vc.conflict);
+    if(vc.conflict)put('conflictMsg',vc.message||'');
+    const eng=s.engines||{};
+    const wu=eng.warp_userspace||{};
+    put('engWarpUs',wu.installed?(wu.running?('Running :'+wu.port+' ('+wu.endpoint+')'):'Stopped (Ready)'):'Not installed');
+    const xr=eng.xray||{};
+    put('engXray',xr.installed?(xr.running?('Running :'+xr.port):'Stopped (Ready)'):'Not installed');
+    const sgb=eng.singbox||{};
+    put('engSingbox',sgb.installed?(sgb.running?('Running :'+sgb.port):(sgb.config_path?'Stopped (Ready)':'Stopped (set a profile)')):'Not installed');
+    const i2=eng.i2p||{};
+    put('engI2p',i2.installed?(i2.running?('Running :'+i2.http_port+'/:'+i2.socks_port):'Stopped (Ready)'):'Not installed');
+    const br=eng.tor_bridges||{};
+    put('engBridge',(br.mode||'direct')+' · obfs4:'+(br.obfs4_installed?'OK':'no')+' · snowflake:'+(br.snowflake_installed?'OK':'no'));
+    const oc=s.opencode||{};
+    put('ocCli',oc.cli||'Not found');
+    put('ocDesk',oc.desktop||'Not found');
+    put('ocBrand',oc.brand_state||'—');
+    const ab=el('acctRows'); ab.textContent='';
+    for(const a of (s.accounts||[])){
+      const tr=document.createElement('tr');
+      const td1=document.createElement('td');td1.textContent=a.label||a.id;
+      const td2=document.createElement('td');td2.textContent=a.id;
+      const td3=document.createElement('td');td3.textContent=a.active?'Active':'—';
+      const td4=document.createElement('td');
+      const btn=document.createElement('button');btn.textContent='Switch';btn.disabled=!!a.active;
+      btn.onclick=()=>runAction(null,'acctNote',()=>window.pywebview.api.switch_account(a.id),refreshDeck);
+      td4.appendChild(btn);tr.append(td1,td2,td3,td4);ab.appendChild(tr);
+    }
+    if(!el('sshTarget').dataset.init){el('sshTarget').value=s.config.ssh_target||'';el('sshPort').value=s.config.ssh_port||22;el('sshLocalPort').value=s.config.ssh_local_port||10880;el('sshKey').value=s.config.ssh_key||'';el('customProxy').value=s.config.custom_proxy||'';el('xrayConfigPath').value=s.config.xray_config_path||'';el('singboxConfigPath').value=s.config.singbox_config_path||'';el('torBridgeLines').value=s.config.tor_bridge_lines||'';el('sshTarget').dataset.init='1'}
+  }catch(e){put('svcNote',String(e))}
+}
+
+function fmtUptime(sec){
+  if(!sec||sec<0)return '0s';
+  if(sec<60)return sec+'s';
+  const m=Math.floor(sec/60), s=sec%60;
+  if(m<60)return m+'m '+s+'s';
+  const h=Math.floor(m/60);
+  return h+'h '+(m%60)+'m';
+}
+function mkPill(text,cls){const sp=document.createElement('span');sp.className='pill '+(cls||'');sp.textContent=text;return sp}
+function mkBtn(label,fn,cls){const b=document.createElement('button');b.className='mini'+(cls?' '+cls:'');b.textContent=label;b.onclick=fn;return b}
+
+async function loadApps(){
+  if(!ready)return;
+  try{
+    const r=await withTimeout(window.pywebview.api.apps_overview(),12000);
+    const sel=el('appSelect');
+    const prev=sel.value;
+    sel.textContent='';
+    for(const a of (r.apps||[])){
+      const opt=document.createElement('option');
+      opt.value=a.path;
+      opt.textContent=a.name+(a.chromium_flags?' (Chromium/Electron proxy-ready)':'');
+      sel.appendChild(opt);
+    }
+    if(prev&&Array.from(sel.options).some(o=>o.value===prev))sel.value=prev;
+
+    const st=r.proxy_stats||{};
+    put('appStatsSummary',
+      'Proxy :'+(st.proxy_port||41990)+(st.proxy_listening?' UP':' DOWN')
+      +' · Relay :'+(st.relay_port||41988)+(st.relay_listening?' UP':' DOWN')
+      +' · Proxied Apps: '+(st.proxied_app_count||0)+'/'+(st.running_app_count||0)
+      +' · Sockets: '+(st.active_proxy_sockets||0)
+      +' · Proxy Events: '+(st.total_proxy_events||0)
+      +' · Relay Calls: '+(st.total_relay_requests||0)
+    );
+    const evs=st.recent_proxy_events||[];
+    put('proxyRecentEvents',evs.length?evs.join('\n'):'No recent proxy log events yet.');
+
+    const ab=el('assignedRows'); ab.textContent='';
+    const assigned=r.assigned_apps||[];
+    if(!assigned.length){
+      const tr=document.createElement('tr');const td=document.createElement('td');td.colSpan=5;td.className='sub';td.textContent='No apps assigned yet. Select any app above and click Assign App or Assign & Launch.';tr.appendChild(td);ab.appendChild(tr);
+    }else{
+      for(const a of assigned){
+        const tr=document.createElement('tr');
+        const td1=document.createElement('td');td1.textContent=a.name+(a.extra_args?' ('+a.extra_args+')':'');
+        const td2=document.createElement('td');
+        if(a.running){
+          td2.appendChild(mkPill(a.proxied?('Running · '+a.proxy_source):('Running · '+a.proxy_source),a.proxied?'ok':'warn'));
+        }else{
+          td2.appendChild(mkPill(a.exists?'Stopped':'Missing file',''));
+        }
+        const td3=document.createElement('td');td3.className='mono';td3.textContent=a.running?(a.pids.slice(0,4).join(', ')+(a.pids.length>4?' (+'+(a.pids.length-4)+')':'')):'—';
+        const td4=document.createElement('td');td4.className='mono';td4.textContent=a.running?(a.memory_mb+' MiB · '+a.cpu_percent+'% · '+fmtUptime(a.uptime_sec)):'—';
+        const td5=document.createElement('td');
+        const wrap=document.createElement('div');wrap.className='actions';
+        wrap.appendChild(mkBtn('Launch',()=>runAction(null,'assignedNote',()=>window.pywebview.api.launch_app(a.path,a.extra_args||''),loadApps),'primary'));
+        wrap.appendChild(mkBtn('Relaunch',()=>runAction(null,'assignedNote',()=>window.pywebview.api.relaunch_app(a.path,a.extra_args||''),loadApps)));
+        if(a.running)wrap.appendChild(mkBtn('Stop',()=>runAction(null,'assignedNote',()=>window.pywebview.api.stop_app(a.path),loadApps)));
+        wrap.appendChild(mkBtn('Remove',()=>runAction(null,'assignedNote',()=>window.pywebview.api.unassign_app(a.path),loadApps)));
+        td5.appendChild(wrap);
+        tr.append(td1,td2,td3,td4,td5);ab.appendChild(tr);
+      }
+    }
+
+    const rb=el('runningRows'); rb.textContent='';
+    const running=r.running_apps||[];
+    if(!running.length){
+      const tr=document.createElement('tr');const td=document.createElement('td');td.colSpan=5;td.className='sub';td.textContent='No user .exe apps or OpenCode CLI instances detected running.';tr.appendChild(td);rb.appendChild(tr);
+    }else{
+      for(const p of running){
+        const tr=document.createElement('tr');
+        const td1=document.createElement('td');
+        td1.textContent=p.name+(p.assigned?' ★':'');
+        const td2=document.createElement('td');
+        const pcls=p.proxied?'ok':(String(p.proxy_source||'').includes('Relay')?'info':'');
+        td2.appendChild(mkPill(p.proxy_source,pcls));
+        const td3=document.createElement('td');td3.className='mono';td3.textContent=p.pids.slice(0,4).join(', ')+(p.pids.length>4?' (+'+(p.pids.length-4)+')':'');
+        const td4=document.createElement('td');td4.className='mono';td4.textContent=p.memory_mb+' MiB · '+p.cpu_percent+'% · '+fmtUptime(p.uptime_sec)+' · '+p.active_connections+' sock';
+        const td5=document.createElement('td');
+        const wrap=document.createElement('div');wrap.className='actions';
+        if(!p.is_cli){
+          if(!p.assigned)wrap.appendChild(mkBtn('Assign',()=>runAction(null,'appNote',()=>window.pywebview.api.assign_app(p.path,'',false),loadApps)));
+          wrap.appendChild(mkBtn('Relaunch Proxy',()=>runAction(null,'appNote',()=>window.pywebview.api.relaunch_app(p.path,''),loadApps),p.proxied?'':'primary'));
+          if(!String(p.path).toLowerCase().endsWith('tunneldeck.exe'))wrap.appendChild(mkBtn('Stop',()=>runAction(null,'appNote',()=>window.pywebview.api.stop_app(p.path),loadApps)));
+        }else{
+          const note=document.createElement('span');note.className='sub';note.textContent='CLI process';wrap.appendChild(note);
+        }
+        td5.appendChild(wrap);
+        tr.append(td1,td2,td3,td4,td5);rb.appendChild(tr);
+      }
+    }
+    if(!el('appNote').dataset.init){
+      put('appNote',(r.apps||[]).length+' installed apps · '+assigned.length+' assigned · '+running.length+' running.');
+      el('appNote').dataset.init='1';
+    }
+  }catch(e){put('appNote',String(e))}
+}
+
+async function loadLog(kind){
+  put('logView','Loading…');
+  try{const r=await withTimeout(window.pywebview.api.read_logs(kind,120),8000);put('logView',r.text||r.message||'')}
+  catch(e){put('logView',String(e))}
+}
+
+el('btnSvcRefresh').onclick=refreshDeck;
+el('btnSvcStart').onclick=()=>runAction('btnSvcStart','svcNote',()=>window.pywebview.api.service_action('start'),refreshDeck);
+el('btnSvcRestart').onclick=()=>runAction('btnSvcRestart','svcNote',()=>window.pywebview.api.service_action('restart'),refreshDeck);
+el('btnSvcStop').onclick=()=>runAction('btnSvcStop','svcNote',()=>window.pywebview.api.service_action('stop'),refreshDeck);
+el('btnWireRelay').onclick=()=>runAction('btnWireRelay','svcNote',()=>window.pywebview.api.relay_wire_action('wire'),refreshDeck);
+el('btnUnwireRelay').onclick=()=>runAction('btnUnwireRelay','svcNote',()=>window.pywebview.api.relay_wire_action('unwire'),refreshDeck);
+el('btnFixWarpIso').onclick=()=>runAction('btnFixWarpIso','svcNote',async()=>{const s=await window.pywebview.api.deck_status();return window.pywebview.api.save_settings(s.config.auto_reconnect,s.config.strict_proxy,'isolated')},refreshDeck);
+el('btnFixWarpDisc').onclick=()=>runAction('btnFixWarpDisc','svcNote',()=>window.pywebview.api.warp_control('disconnect'),refreshDeck);
+
+const refreshAll=()=>{refreshDeck();refreshHeroIP()};
+el('btnModeWarp').onclick=()=>runAction('btnModeWarp','tunNote',()=>window.pywebview.api.set_tunnel_mode('warp',''),refreshAll);
+el('btnModeTor').onclick=()=>{put('tunNote','Starting Tor and switching mode…');return runAction('btnModeTor','tunNote',()=>window.pywebview.api.set_tunnel_mode('tor',''),refreshAll)};
+el('btnModeSsh').onclick=()=>{put('tunNote','Starting SSH -D tunnel…');return runAction('btnModeSsh','tunNote',()=>window.pywebview.api.set_tunnel_mode('ssh',el('sshTarget').value),refreshAll)};
+el('btnHop').onclick=()=>{put('tunNote','Renewing the active tunnel exit IP…');return runAction('btnHop','tunNote',()=>window.pywebview.api.renew_ip_now(),refreshAll,120000)};
+el('btnWarpConn').onclick=()=>runAction('btnWarpConn','tunNote',()=>window.pywebview.api.warp_control('connect'),refreshAll);
+el('btnWarpDisc').onclick=()=>runAction('btnWarpDisc','tunNote',()=>window.pywebview.api.warp_control('disconnect'),refreshAll);
+el('btnCleanEp').onclick=()=>{put('tunNote','Testing Cloudflare endpoints…');return runAction('btnCleanEp','tunNote',()=>window.pywebview.api.clean_endpoint(),refreshAll)};
+el('btnCheckIp').onclick=()=>{put('tunNote','Checking egress IP…');return runAction('btnCheckIp','tunNote',async()=>{const r=await window.pywebview.api.check_egress_ip();applyHeroIP(r);return r})};
+el('btnHeroRefreshIp').onclick=refreshHeroIP;
+el('btnTorStart').onclick=()=>runAction('btnTorStart','tunNote',()=>window.pywebview.api.tor_control('start'),refreshAll);
+el('btnTorStop').onclick=()=>runAction('btnTorStop','tunNote',()=>window.pywebview.api.tor_control('stop'),refreshAll);
+el('btnTorRotate').onclick=()=>{put('tunNote','Rotating Tor circuit…');return runAction('btnTorRotate','tunNote',()=>window.pywebview.api.tor_control('rotate'),refreshAll)};
+el('btnTorRenewNow').onclick=()=>{put('tunNote','Sending seamless SIGNAL NEWNYM…');return runAction('btnTorRenewNow','tunNote',()=>window.pywebview.api.tor_control('renew_seamless'),refreshAll)};
+el('btnBrandApply').onclick=()=>runAction('btnBrandApply','brandNote',()=>window.pywebview.api.desktop_brand_action('apply'),refreshDeck);
+el('btnBrandRestore').onclick=()=>runAction('btnBrandRestore','brandNote',()=>window.pywebview.api.desktop_brand_action('restore'),refreshDeck);
+
+el('btnSshStart').onclick=()=>runAction('btnSshStart','backupNote',()=>window.pywebview.api.ssh_control('start',el('sshTarget').value,parseInt(el('sshPort').value||'22',10),parseInt(el('sshLocalPort').value||'10880',10),el('sshKey').value),refreshDeck);
+el('btnSshStop').onclick=()=>runAction('btnSshStop','backupNote',()=>window.pywebview.api.ssh_control('stop','',22,10880,''),refreshDeck);
+el('btnModeCustom').onclick=()=>runAction('btnModeCustom','backupNote',()=>window.pywebview.api.set_tunnel_mode('custom',el('customProxy').value),refreshDeck);
+
+el('btnModeWarpUs').onclick=()=>{put('tunNote','Starting sing-box WARP user-space…');return runAction('btnModeWarpUs','tunNote',()=>window.pywebview.api.set_tunnel_mode('warp_userspace',''),refreshAll)};
+el('btnWuStart').onclick=()=>runAction('btnWuStart','engNote',()=>window.pywebview.api.engine_control('warp_userspace','start',''),refreshAll);
+el('btnWuStop').onclick=()=>runAction('btnWuStop','engNote',()=>window.pywebview.api.engine_control('warp_userspace','stop',''),refreshAll);
+el('btnWuNewKey').onclick=()=>{put('engNote','Registering fresh wgcf key & restarting…');return runAction('btnWuNewKey','engNote',()=>window.pywebview.api.engine_control('warp_userspace','rotate_key',''),refreshAll)};
+el('btnModeXray').onclick=()=>{put('tunNote','Starting Xray SOCKS5…');return runAction('btnModeXray','tunNote',()=>window.pywebview.api.set_tunnel_mode('xray',el('xrayConfigPath').value),refreshAll)};
+el('btnXrayStart').onclick=()=>runAction('btnXrayStart','engNote',()=>window.pywebview.api.engine_control('xray','start',el('xrayConfigPath').value),refreshAll);
+el('btnXrayStop').onclick=()=>runAction('btnXrayStop','engNote',()=>window.pywebview.api.engine_control('xray','stop',''),refreshAll);
+el('btnModeSingbox').onclick=()=>{put('tunNote','Starting sing-box profile…');return runAction('btnModeSingbox','tunNote',()=>window.pywebview.api.set_tunnel_mode('singbox',el('singboxConfigPath').value),refreshAll)};
+el('btnSingboxStart').onclick=()=>runAction('btnSingboxStart','engNote',()=>window.pywebview.api.engine_control('singbox','start',el('singboxConfigPath').value),refreshAll);
+el('btnSingboxStop').onclick=()=>runAction('btnSingboxStop','engNote',()=>window.pywebview.api.engine_control('singbox','stop',''),refreshAll);
+el('btnModeI2p').onclick=()=>{put('tunNote','Starting i2pd router…');return runAction('btnModeI2p','tunNote',()=>window.pywebview.api.set_tunnel_mode('i2p',''),refreshAll)};
+el('btnI2pStart').onclick=()=>runAction('btnI2pStart','engNote',()=>window.pywebview.api.engine_control('i2p','start',''),refreshAll);
+el('btnI2pStop').onclick=()=>runAction('btnI2pStop','engNote',()=>window.pywebview.api.engine_control('i2p','stop',''),refreshAll);
+el('btnBrDirect').onclick=()=>runAction('btnBrDirect','engNote',()=>window.pywebview.api.engine_control('tor_bridge','direct',''),refreshAll);
+el('btnBrSnowflake').onclick=()=>{put('engNote','Bootstrapping Tor via Snowflake bridge…');return runAction('btnBrSnowflake','engNote',()=>window.pywebview.api.engine_control('tor_bridge','snowflake',''),refreshAll)};
+el('btnBrObfs4').onclick=()=>{put('engNote','Configuring Tor via obfs4 bridge…');return runAction('btnBrObfs4','engNote',()=>window.pywebview.api.engine_control('tor_bridge','obfs4',el('torBridgeLines').value),refreshAll)};
+
+const saveCfg=(rec,str,scp,auto,mins)=>window.pywebview.api.save_settings(rec,str,scp,auto,mins);
+const renewOn=s=>s.renew?s.renew.auto_renew!==false:(s.config.auto_renew!==false);
+const renewMins=s=>(s.renew&&s.renew.renew_minutes)||s.config.renew_minutes||15;
+el('btnRecOn').onclick=()=>runAction('btnRecOn','cfgNote',async()=>{const s=await window.pywebview.api.deck_status();return saveCfg(true,s.config.strict_proxy,s.egress.warp_scope||'tun',renewOn(s),renewMins(s))},refreshDeck);
+el('btnRecOff').onclick=()=>runAction('btnRecOff','cfgNote',async()=>{const s=await window.pywebview.api.deck_status();return saveCfg(false,s.config.strict_proxy,s.egress.warp_scope||'tun',renewOn(s),renewMins(s))},refreshDeck);
+el('btnStrictOn').onclick=()=>runAction('btnStrictOn','cfgNote',async()=>{const s=await window.pywebview.api.deck_status();return saveCfg(s.config.auto_reconnect,true,s.egress.warp_scope||'tun',renewOn(s),renewMins(s))},refreshDeck);
+el('btnStrictOff').onclick=()=>runAction('btnStrictOff','cfgNote',async()=>{const s=await window.pywebview.api.deck_status();return saveCfg(s.config.auto_reconnect,false,s.egress.warp_scope||'tun',renewOn(s),renewMins(s))},refreshDeck);
+el('btnTorRenewOn').onclick=()=>runAction('btnTorRenewOn','cfgNote',async()=>{const s=await window.pywebview.api.deck_status();return saveCfg(s.config.auto_reconnect,s.config.strict_proxy,s.egress.warp_scope||'tun',true,renewMins(s))},()=>{refreshDeck();refreshRenew()});
+el('btnTorRenewOff').onclick=()=>runAction('btnTorRenewOff','cfgNote',async()=>{const s=await window.pywebview.api.deck_status();return saveCfg(s.config.auto_reconnect,s.config.strict_proxy,s.egress.warp_scope||'tun',false,renewMins(s))},()=>{refreshDeck();refreshRenew()});
+el('btnRenewApply').onclick=()=>{const m=Math.max(1,Math.min(1440,parseInt(el('renewMinutes').value||'15',10)||15));return runAction('btnRenewApply','renewNote',async()=>{const s=await window.pywebview.api.deck_status();return saveCfg(s.config.auto_reconnect,s.config.strict_proxy,s.egress.warp_scope||'tun',renewOn(s),m)},()=>{refreshDeck();refreshRenew()})};
+el('btnRenewNow').onclick=()=>{put('renewNote','Renewing the active tunnel exit IP…');return runAction('btnRenewNow','renewNote',()=>window.pywebview.api.renew_ip_now(),refreshAll,120000)};
+el('btnScopeTun').onclick=()=>runAction('btnScopeTun','cfgNote',async()=>{const s=await window.pywebview.api.deck_status();return saveCfg(s.config.auto_reconnect,s.config.strict_proxy,'tun',renewOn(s),renewMins(s))},refreshDeck);
+el('btnScopeIso').onclick=()=>runAction('btnScopeIso','cfgNote',async()=>{const s=await window.pywebview.api.deck_status();return saveCfg(s.config.auto_reconnect,s.config.strict_proxy,'isolated',renewOn(s),renewMins(s))},refreshDeck);
+
+el('btnFwInstall').onclick=()=>runAction('btnFwInstall','fwNote',()=>window.pywebview.api.firewall_action('install'),refreshDeck);
+el('btnFwRemove').onclick=()=>runAction('btnFwRemove','fwNote',()=>window.pywebview.api.firewall_action('remove'),refreshDeck);
+
+el('btnAppRefresh').onclick=loadApps;
+el('btnAppAssign').onclick=()=>runAction('btnAppAssign','appNote',()=>window.pywebview.api.assign_app(el('appSelect').value,el('appArgs').value,false),loadApps);
+el('btnAppAssignLaunch').onclick=()=>runAction('btnAppAssignLaunch','appNote',()=>window.pywebview.api.assign_app(el('appSelect').value,el('appArgs').value,true),loadApps);
+el('btnAppLaunch').onclick=()=>runAction('btnAppLaunch','appNote',()=>window.pywebview.api.launch_app(el('appSelect').value,el('appArgs').value),loadApps);
+el('btnAppRelaunch').onclick=()=>runAction('btnAppRelaunch','appNote',()=>window.pywebview.api.relaunch_app(el('appSelect').value,el('appArgs').value),loadApps);
+el('btnLaunchAll').onclick=()=>runAction('btnLaunchAll','assignedNote',()=>window.pywebview.api.launch_all_assigned(false),loadApps);
+el('btnRelaunchAll').onclick=()=>runAction('btnRelaunchAll','assignedNote',()=>window.pywebview.api.launch_all_assigned(true),loadApps);
+el('btnCliLaunch').onclick=()=>runAction('btnCliLaunch','cliNote',()=>window.pywebview.api.launch_cli(el('cliCmd').value,el('cliDir').value),loadApps);
+
+el('btnNetSnap').onclick=()=>runAction('btnNetSnap','diagOut',async()=>({message:JSON.stringify(await window.pywebview.api.network_snapshot(),null,2)}));
+el('btnLoopback').onclick=()=>runAction('btnLoopback','diagOut',async()=>({message:JSON.stringify(await window.pywebview.api.network_self_test(),null,2)}));
+el('btnDoctor').onclick=()=>runAction('btnDoctor','diagOut',()=>window.pywebview.api.diagnostics());
+
+el('logKeeper').onclick=()=>loadLog('keeper');
+el('logRelay').onclick=()=>loadLog('relay');
+el('logSsh').onclick=()=>loadLog('ssh');
+el('logProxy').onclick=()=>loadLog('proxy');
+el('logEngines').onclick=()=>loadLog('engines');
+el('logTaskErr').onclick=()=>loadLog('task_err');
+
+let poll=null;
+function init(){
+  if(ready)return;
+  const api=window.pywebview&&window.pywebview.api;
+  if(!api||typeof api.snapshot!=='function')return;
+  ready=true;
+  if(poll!==null)clearInterval(poll);
+  refreshOverview();
+  refreshHeroIP();
+  setInterval(refreshOverview,3000);
+  setInterval(refreshHeroIP,25000);
+  setInterval(refreshRenew,5000);
+  setInterval(()=>{if(!el('secApps').classList.contains('hidden'))loadApps()},3000);
+}
+window.addEventListener('pywebviewready',init);
+poll=setInterval(init,250);init();
+</script></body></html>

@@ -1,0 +1,3 @@
+# Native macOS dependencies for TunnelDeck (WKWebView dashboard + process/network monitoring)
+psutil>=5.9.0
+pywebview>=6.0.0
