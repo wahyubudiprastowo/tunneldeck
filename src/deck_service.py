@@ -33,7 +33,8 @@ def agent_config(repo: Path | str) -> dict:
     log_dir = Path.home() / "Library" / "Logs" / "TunnelDeck"
     return {
         "Label": LABEL,
-        "ProgramArguments": [py, str(repo / SCRIPT_REL)],
+        "ProgramArguments": [py, "-B", str(repo / SCRIPT_REL)],
+        "EnvironmentVariables": {"PYTHONDONTWRITEBYTECODE": "1"},
         "RunAtLoad": True,
         "KeepAlive": True,
         "ThrottleInterval": 2,
@@ -82,8 +83,8 @@ def _wait_ready(timeout: float = 15.0) -> None:
 def start(repo: Path | str, home: Path | str | None = None) -> dict:
     plist = plist_path(home)
     cfg = agent_config(repo)
-    if not Path(cfg["ProgramArguments"][1]).is_file():
-        raise ValueError(f"Missing keeper script: {cfg['ProgramArguments'][1]}")
+    if not Path(cfg["ProgramArguments"][-1]).is_file():
+        raise ValueError(f"Missing keeper script: {cfg['ProgramArguments'][-1]}")
     Path(cfg["StandardOutPath"]).parent.mkdir(parents=True, exist_ok=True)
     new_bytes = plistlib.dumps(cfg)
     same_plist = plist.is_file() and not plist.is_symlink() and plist.read_bytes() == new_bytes

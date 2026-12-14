@@ -41,6 +41,10 @@ fi
 if [ "$MAKE_DMG" -eq 1 ]; then
   DMG_PATH="$OUT_DIR/TunnelDeck-6.0.0.dmg"
   rm -f "$DMG_PATH"
-  hdiutil create -volname "TunnelDeck" -srcfolder "$OUT_DIR/TunnelDeck.app" -ov -format UDZO "$DMG_PATH"
+  STAGE="$(mktemp -d "${TMPDIR:-/tmp}/tunneldeck-dmg.XXXXXX")"
+  trap 'rm -rf "$STAGE"' EXIT
+  ditto "$OUT_DIR/TunnelDeck.app" "$STAGE/TunnelDeck.app"
+  ln -s /Applications "$STAGE/Applications"
+  hdiutil create -volname "TunnelDeck" -srcfolder "$STAGE" -ov -format UDZO "$DMG_PATH"
   echo "Created DMG: $DMG_PATH"
 fi

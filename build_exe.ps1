@@ -47,9 +47,9 @@ $Excludes = @(
     "webview.platforms.android", "webview.platforms.gtk", "webview.platforms.qt", "webview.platforms.cocoa"
 )
 
-$IconPath = Join-Path $SrcDir "assets\avatar.ico"
+$IconPath = Join-Path $SrcDir "assets\TunnelDeck.ico"
 if (-not (Test-Path $IconPath)) {
-    $IconPath = Join-Path $Root "windows\assets\avatar.ico"
+    throw "Missing icon: $IconPath"
 }
 
 $VersionFile = Join-Path $SpecWork "version_legacy.txt"
@@ -75,9 +75,9 @@ $ArgsList = @(
     "--add-data", ((Join-Path $SrcDir "ui\index.html") + ";src\ui"),
     "--add-data", ((Join-Path $SrcDir "ui\index.html") + ";windows\ui"),
     "--add-data", ((Join-Path $SrcDir "ui\index.html") + ";ui"),
-    "--add-data", ((Join-Path $SrcDir "assets\avatar.ico") + ";src\assets"),
-    "--add-data", ((Join-Path $SrcDir "assets\avatar.ico") + ";windows\assets"),
-    "--add-data", ((Join-Path $SrcDir "assets\avatar.ico") + ";assets"),
+    "--add-data", ((Join-Path $SrcDir "assets\TunnelDeck.ico") + ";src\assets"),
+    "--add-data", ((Join-Path $SrcDir "assets\TunnelDeck.ico") + ";windows\assets"),
+    "--add-data", ((Join-Path $SrcDir "assets\TunnelDeck.ico") + ";assets"),
     "--add-data", ((Join-Path $SrcDir "*.py") + ";src"),
     "--add-data", ((Join-Path $SrcDir "*.py") + ";windows"),
     "--add-data", ((Join-Path $WebviewDir "lib") + ";webview\lib"),

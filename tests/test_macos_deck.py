@@ -254,6 +254,13 @@ class DeckAppLauncherTests(unittest.TestCase):
 
 
 class DeckServiceAndBackoffTests(unittest.TestCase):
+    def test_agent_uses_bundled_python_without_writing_bytecode(self) -> None:
+        cfg = deck_service.agent_config(ROOT)
+        args = cfg["ProgramArguments"]
+        self.assertEqual(args[1], "-B")
+        self.assertTrue(args[-1].endswith("src/deck_keeper.py"))
+        self.assertEqual(cfg["EnvironmentVariables"]["PYTHONDONTWRITEBYTECODE"], "1")
+
     def test_service_lifecycle_mock(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             home = Path(d)

@@ -81,14 +81,19 @@ if [ ! -x "$PY" ] || [ ! -f "$APP_DIR/src/deck_dashboard.py" ]; then
     exit 1
 fi
 cd "$APP_DIR"
-exec "$PY" -E -s "$APP_DIR/src/deck_dashboard.py" "$@"
+exec "$PY" -E -s -B "$APP_DIR/src/deck_dashboard.py" "$@"
 ''',
             encoding="utf-8",
         )
         launcher.chmod(0o755)
         codesign = shutil.which("codesign")
         if codesign:
-            subprocess.run([codesign, "--force", "--deep", "--sign", "-", str(app)], capture_output=True, timeout=60)
+            signed = subprocess.run(
+                [codesign, "--force", "--deep", "--sign", "-", str(app)],
+                capture_output=True, text=True, timeout=120,
+            )
+            if signed.returncode != 0:
+                raise ValueError(f"codesign failed: {signed.stderr.strip()}")
         app.rename(target)
     return target
 

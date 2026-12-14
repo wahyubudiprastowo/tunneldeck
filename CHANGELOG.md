@@ -41,6 +41,12 @@ kept because the PATH shim and the in-place upgrade path live there.
 
 ### Fixed
 
+- **macOS bundle signing and keeper path.** The copied Python framework now
+  restores its standard symlinks before ad-hoc signing; signing failures stop
+  the build instead of being ignored. The LaunchAgent uses the bundled runtime,
+  and both app and keeper avoid writing bytecode into the signed bundle.
+- **Legacy icon fallback removed.** All Windows build scripts and the legacy UI
+  now use `TunnelDeck.ico`; the obsolete `avatar.ico` asset is removed.
 - **Silent-dead tunnel shown as running.** A WireGuard daemon could keep
   `:40080`/`:40081`/`:40082` open while every request stalled. The keeper used
   to trust the listener alone.

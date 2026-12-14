@@ -2496,13 +2496,9 @@ def main() -> int:
     ico_path = Path()
     for candidate_ico in (
         _BUNDLE / "src" / "assets" / "TunnelDeck.ico",
-        _BUNDLE / "src" / "assets" / "avatar.ico",
         _BUNDLE / "windows" / "assets" / "TunnelDeck.ico",
-        _BUNDLE / "windows" / "assets" / "avatar.ico",
         _BUNDLE / "assets" / "TunnelDeck.ico",
-        _BUNDLE / "assets" / "avatar.ico",
         Path(__file__).resolve().parent / "assets" / "TunnelDeck.ico",
-        Path(__file__).resolve().parent / "assets" / "avatar.ico",
     ):
         if candidate_ico.is_file():
             ico_path = candidate_ico

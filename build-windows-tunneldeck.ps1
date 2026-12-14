@@ -27,7 +27,7 @@ $args = @(
     (Join-Path $repo 'src\deck_dashboard_win.py')
 )
 $ico = Join-Path $repo 'src\assets\TunnelDeck.ico'
-if (-not (Test-Path $ico)) { $ico = Join-Path $repo 'src\assets\avatar.ico' }
+if (-not (Test-Path $ico)) { throw "Missing icon: $ico" }
 if (Test-Path $ico) { $args += @('--icon', $ico) }
 
 & $py @args

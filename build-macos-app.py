@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 def _build_icns(repo: Path, resources_dir: Path) -> bool:
-    """Install TunnelDeck.icns (or build it from TunnelDeck.ico / avatar.ico)."""
+    """Install TunnelDeck.icns (or build it from TunnelDeck.ico)."""
     assets = repo / 'src' / 'assets'
     ready_icns = assets / 'TunnelDeck.icns'
     if ready_icns.is_file():
@@ -21,8 +21,6 @@ def _build_icns(repo: Path, resources_dir: Path) -> bool:
         except Exception:
             pass
     ico = assets / 'TunnelDeck.ico'
-    if not ico.is_file():
-        ico = assets / 'avatar.ico'
     if not ico.is_file():
         return False
     sips = shutil.which('sips')
@@ -141,6 +139,28 @@ def _bundle_standalone(repo: Path, contents: Path) -> None:
         shutil.copytree(venv_site, dst_site, symlinks=False, ignore=ignore)
 
     _relocate_macho(contents, py_ver_dst)
+    _complete_framework(contents, ver)
+
+
+def _complete_framework(contents: Path, ver: str) -> None:
+    """Restore the symlinks codesign expects at the framework root.
+
+    ``sys.base_prefix`` is ``.../Python.framework/Versions/<ver>``; copying it
+    alone leaves ``Versions/Current`` and the top-level ``Python``/``Resources``
+    links missing, which makes ``codesign --deep`` reject the bundle.
+    """
+    framework = contents / 'Frameworks' / 'Python.framework'
+    links = {
+        framework / 'Versions' / 'Current': Path(ver),
+        framework / 'Python': Path('Versions/Current/Python'),
+        framework / 'Resources': Path('Versions/Current/Resources'),
+        framework / 'Headers': Path('Versions/Current/Headers'),
+    }
+    for link, target in links.items():
+        if link.is_symlink() or link.exists():
+            continue
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(target)
 
 
 def build(repo, output_dir, force=False):
@@ -199,13 +219,17 @@ if [ ! -x "$PY" ] || [ ! -f "$APP_DIR/src/macos_dashboard.py" ]; then
     exit 1
 fi
 cd "$APP_DIR"
-exec "$PY" -E -s "$APP_DIR/src/macos_dashboard.py" "$@"
+exec "$PY" -E -s -B "$APP_DIR/src/macos_dashboard.py" "$@"
 ''', encoding='utf-8')
         launcher.chmod(0o755)
         codesign = shutil.which('codesign')
         if codesign:
-            subprocess.run([codesign, '--force', '--deep', '--sign', '-', str(app)],
-                           capture_output=True, timeout=60)
+            signed = subprocess.run(
+                [codesign, '--force', '--deep', '--sign', '-', str(app)],
+                capture_output=True, text=True, timeout=120,
+            )
+            if signed.returncode != 0:
+                raise ValueError(f'codesign failed: {signed.stderr.strip()}')
         app.rename(target)
     return target
 
