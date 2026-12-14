@@ -22,6 +22,7 @@ import macos_dashboard
 import proxy_chain
 
 
+@unittest.skipUnless(sys.platform == "darwin", "macOS desktop integration tests")
 class DeckConfigAndEgressTests(unittest.TestCase):
     def test_set_egress_custom_and_ssh_modes(self) -> None:
         with tempfile.TemporaryDirectory() as d:
@@ -138,6 +139,7 @@ class DeckConfigAndEgressTests(unittest.TestCase):
                 self.assertEqual(res["egress"]["custom_proxy"], "socks5://127.0.0.1:10808")
 
 
+@unittest.skipUnless(sys.platform == "darwin", "macOS desktop integration tests")
 class DeckAppLauncherTests(unittest.TestCase):
     def test_launch_app_uses_chromium_proxy_flag_for_electron(self) -> None:
         with tempfile.TemporaryDirectory() as d:
@@ -253,6 +255,7 @@ class DeckAppLauncherTests(unittest.TestCase):
             self.assertIn("http://127.0.0.1:41990", args[3])
 
 
+@unittest.skipUnless(sys.platform == "darwin", "macOS desktop integration tests")
 class DeckServiceAndBackoffTests(unittest.TestCase):
     def test_agent_uses_bundled_python_without_writing_bytecode(self) -> None:
         cfg = deck_service.agent_config(ROOT)
@@ -347,6 +350,7 @@ class DeckServiceAndBackoffTests(unittest.TestCase):
             self.assertEqual(plist["CFBundleIdentifier"], "local.tunneldeck.app")
 
 
+@unittest.skipUnless(sys.platform == "darwin", "macOS desktop integration tests")
 class DeckDashboardTorModeTests(unittest.TestCase):
     def test_tor_mode_starts_portable_tor_before_switching(self) -> None:
         api = deck_dashboard.DeckDashboardAPI()

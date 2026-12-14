@@ -39,7 +39,7 @@ All releases: [github.com/wahyubudiprastowo/tunneldeck/releases](https://github.
   need two consecutive failures.
 - **Linux installer refreshed** — same TunnelDeck banner and repo URLs, terminal
   lane unchanged.
-- **Cross-platform test suite** — 351 unit tests, with Windows-specific registry
+- **Cross-platform test suite** — 352 unit tests, with Windows-specific registry
   and scheduler tests skipped on other operating systems and CI runs on all
   three supported desktop platforms.
 

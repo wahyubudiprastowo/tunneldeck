@@ -25,6 +25,7 @@ import ouc_watchdog
 import tor_manager
 
 
+@unittest.skipUnless(sys.platform == "darwin", "macOS integration tests")
 class MacOSCommonTests(unittest.TestCase):
     def test_get_warp_local_v6_matches_utun_cloudflare(self) -> None:
         fake_addrs = {
@@ -51,6 +52,7 @@ class MacOSCommonTests(unittest.TestCase):
                 self.assertFalse(ouc_common.task_enabled(ouc_common.TASK_KEEPER))
 
 
+@unittest.skipUnless(sys.platform == "darwin", "macOS integration tests")
 class MacOSFirewallTests(unittest.TestCase):
     def test_install_and_remove_pfctl_killswitch(self) -> None:
         with tempfile.TemporaryDirectory() as d:
@@ -80,6 +82,7 @@ class MacOSFirewallTests(unittest.TestCase):
             self.assertIn("administrator", msg.lower())
 
 
+@unittest.skipUnless(sys.platform == "darwin", "macOS integration tests")
 class MacOSWatchdogTests(unittest.TestCase):
     def test_start_task_uses_launchctl_kickstart(self) -> None:
         with mock.patch.object(sys, "platform", "darwin"), \
@@ -101,6 +104,7 @@ class MacOSWatchdogTests(unittest.TestCase):
         fake_proc.kill.assert_called_once()
 
 
+@unittest.skipUnless(sys.platform == "darwin", "macOS integration tests")
 class MacOSTorAndPoolTests(unittest.TestCase):
     def test_tor_bundle_platform_darwin(self) -> None:
         with mock.patch.object(sys, "platform", "darwin"), \
@@ -135,6 +139,7 @@ class MacOSTorAndPoolTests(unittest.TestCase):
             self.assertNotIn("creationflags", m.call_args.kwargs)
 
 
+@unittest.skipUnless(sys.platform == "darwin", "macOS integration tests")
 class MacOSAutoResumeAndDesktopTests(unittest.TestCase):
     def test_send_continue_keystroke_uses_osascript_on_darwin(self) -> None:
         with mock.patch.object(sys, "platform", "darwin"), \
@@ -154,6 +159,7 @@ class MacOSAutoResumeAndDesktopTests(unittest.TestCase):
             self.assertEqual(desktop_brand._desktop_exe(app), exe)
 
 
+@unittest.skipUnless(sys.platform == "darwin", "macOS integration tests")
 class MacOSServiceAndDashboardTests(unittest.TestCase):
     def test_worker_config_and_install_mock(self) -> None:
         with tempfile.TemporaryDirectory() as d:
@@ -223,6 +229,7 @@ class MacOSServiceAndDashboardTests(unittest.TestCase):
         self.assertTrue(res["relay_wired"])
 
 
+@unittest.skipUnless(sys.platform == "darwin", "macOS integration tests")
 class MacOSPackagingAndDoctorTests(unittest.TestCase):
     def test_build_macos_app_creates_bundle_and_icon(self) -> None:
         import importlib.util

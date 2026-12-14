@@ -145,4 +145,4 @@ python -m unittest discover -s tests -p "test_*.py"
 The suite covers the proxy/relay wire and unwire paths, WARP key rotation and
 egress probing, sing-box profile conversion, Tor portability, dashboard service
 control, and Windows scheduler parsing. Platform-only tests skip cleanly on the
-other OS; the current baseline is 351 tests on macOS (7 skipped).
+other OS; the current baseline is 352 tests on macOS (7 skipped).

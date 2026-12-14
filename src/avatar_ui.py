@@ -586,8 +586,8 @@ class AvatarControlApi:
             return
 
         with self._repair_lock:
-            last = self._repair_last.get(action, 0.0)
-            if now - last < AUTO_REPAIR_COOLDOWNS.get(action, 300.0):
+            last = self._repair_last.get(action)
+            if last is not None and now - last < AUTO_REPAIR_COOLDOWNS.get(action, 300.0):
                 return
             self._repair_last[action] = now
 

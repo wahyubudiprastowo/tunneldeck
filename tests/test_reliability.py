@@ -660,7 +660,8 @@ class AutoRepairTests(unittest.TestCase):
         state["proxy"] = {"fallback_active": True, "errors_5m": 1}
         api = self._api(state)
 
-        api._auto_repair_tick()
+        with mock.patch.object(avatar_ui.time, "monotonic", return_value=1.0):
+            api._auto_repair_tick()
 
         self.assertEqual(api._repair_performed, ["hop"])
 

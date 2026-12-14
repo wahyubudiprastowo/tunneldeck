@@ -911,8 +911,8 @@ def keeper_pause_ctx(reason: str, seconds: int = 180) -> Iterator[None]:
 
 
 def acquire_mutex(name: str) -> int | None:
-    """Acquire a named mutex (Windows CreateMutexW / macOS flock); returns handle if newly owned, else None."""
-    if sys.platform == "darwin":
+    """Acquire a named mutex; returns a handle if newly owned, else None."""
+    if os.name != "nt":
         import errno
         import fcntl
         lock_dir = DEST_DIR / "locks"
@@ -945,7 +945,7 @@ def release_mutex(handle: int | None) -> None:
     """Release a handle returned by :func:`acquire_mutex` (idempotent)."""
     if handle is None:
         return
-    if sys.platform == "darwin":
+    if os.name != "nt":
         try:
             os.close(int(handle))
         except OSError:
@@ -965,7 +965,7 @@ def is_mutex_held(name: str) -> bool:
     process takes it on start and the OS drops it when the process ends, so it
     cannot go stale the way a heartbeat file can.
     """
-    if sys.platform == "darwin":
+    if os.name != "nt":
         fd = acquire_mutex(name)
         if fd is None:
             return True
