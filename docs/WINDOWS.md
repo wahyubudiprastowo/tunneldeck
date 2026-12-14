@@ -41,13 +41,29 @@ provisions `.venv-win` automatically.
 
 ## Installing (in place, keeps existing TunnelDeck state)
 
+Download `TunnelDeck-6.0.0-Setup.exe` from
+[Releases](https://github.com/wahyubudiprastowo/tunneldeck/releases) and run it.
+The Setup EXE installs to
+`%LOCALAPPDATA%\opencode-unlimited\tunneldeck-app`, creates the Desktop/Start
+Menu shortcuts, registers `TunnelDeck-Keeper`, and rewrites the PATH shims.
+
+Build the Setup EXE yourself (requires [Inno Setup 6](https://jrsoftware.org/isinfo.php)):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build-windows-tunneldeck.ps1
+& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" .\TunnelDeck.iss
+```
+
+From a source checkout without Inno Setup:
+
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install-windows-tunneldeck.ps1
 ```
 
-Copies the build to `%LOCALAPPDATA%\opencode-unlimited\tunneldeck-app`, creates Desktop and Start
-Menu shortcuts, and registers/starts the `TunnelDeck-Keeper` scheduled task (at logon,
-highest privileges). Pass `-NoLaunch` to skip opening the window from the installer.
+Pass `-NoLaunch` to skip opening the window from the installer. `-InPlace` is
+the post-install mode used by the Setup EXE: it assumes the files already sit in
+`tunneldeck-app` and only creates shortcuts, registers the keeper, migrates the
+OpenCode service proxy, and repairs the shims.
 
 ## Running
 
