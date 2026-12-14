@@ -131,7 +131,7 @@ evading limits.
 | State | `%LOCALAPPDATA%\opencode-unlimited\tunneldeck\` | `~/.local/share/tunneldeck/` |
 | Engines | `%LOCALAPPDATA%\tunneldeck\` | `~/.local/share/tunneldeck/` |
 | Proxy | `127.0.0.1:41990` | `127.0.0.1:41990` |
-| Model relay | `127.0.0.1:41988` | `127.0.0.1:41988` |
+| Model relay | `127.0.0.1:41988` (on demand) | `127.0.0.1:41988` (on demand) |
 | CDP (debug) | `127.0.0.1:9222` | `127.0.0.1:9222` |
 
 Linux keeps its state under `~/.local/share/opencode-unlimited/` because the
@@ -169,6 +169,7 @@ python -m unittest discover -s tests -p "test_*.py"
 
 Platform guides: [`docs/WINDOWS.md`](docs/WINDOWS.md),
 [`docs/MACOS.md`](docs/MACOS.md), [`docs/LINUX.md`](docs/LINUX.md).
+Internal design: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## Credit
 
