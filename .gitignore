@@ -7,6 +7,9 @@ __pycache__/
 # Build artifacts
 build/
 dist/
+dist-win/
+build-win/
+.venv-win/
 *.spec
 *.exe.new
 *.exe~RF*.TMP
