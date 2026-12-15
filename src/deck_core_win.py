@@ -1012,6 +1012,42 @@ def sync_opencode_service_proxy(port: int | None = None) -> bool:
     return True
 
 
+def wire_opencode_service_proxy(port: int | None = None) -> tuple[bool, str]:
+    """Point OpenCode's persistent background service at the current proxy.
+
+    The desktop process can be relaunched with Chromium's ``--proxy-server``,
+    but OpenCode's CLI service is a separate long-running process and may keep
+    its old direct or legacy-proxy environment. Write the service environment
+    explicitly before restarting that service. Other service settings,
+    credentials, and unrelated environment variables are preserved.
+    """
+    from ouc_common import SERVICE_FILE
+
+    target_port = int(port or load_config().get("proxy_port", DECK_PROXY_PORT))
+    proxy_url = f"http://127.0.0.1:{target_port}"
+    try:
+        data: dict[str, Any] = {}
+        if SERVICE_FILE.is_file():
+            raw = json.loads(SERVICE_FILE.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                return False, "OpenCode service.json must contain a JSON object."
+            data = raw
+        env = data.get("env")
+        if env is None:
+            env = {}
+        if not isinstance(env, dict):
+            return False, "OpenCode service.json has an invalid env object."
+        for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"):
+            env[key] = proxy_url
+        for key in ("NO_PROXY", "no_proxy"):
+            env[key] = "127.0.0.1,localhost,::1"
+        data["env"] = env
+        _atomic_write_text(SERVICE_FILE, json.dumps(data, indent=2))
+    except (OSError, ValueError, TypeError) as exc:
+        return False, f"Could not wire OpenCode service.json to {proxy_url}: {exc}"
+    return True, f"OpenCode service wired to {proxy_url}."
+
+
 def launch_app_through_proxy(app_path: str, proxy_port: int | None = None, extra_args: str = "") -> tuple[bool, str]:
     """Launch a Windows executable with proxy env vars and Chromium proxy flags."""
     exe = Path(app_path).expanduser()
@@ -1376,7 +1412,11 @@ def compare_egress_ips(timeout: float = 8.0) -> dict[str, Any]:
     else:
         msg = "Could not resolve direct or proxy egress IP"
     return {
-        "ok": bool(proxy_ip or direct_ip),
+        # A direct connection is not a successful tunnel check. In particular,
+        # reporting ok=True here made the Windows dashboard show a green
+        # diagnostic when the proxy was listening but its selected tunnel had
+        # timed out.
+        "ok": bool(proxy_ip),
         "direct_ip": direct_ip,
         "proxy_ip": proxy_ip,
         "proxy_listening": listening,

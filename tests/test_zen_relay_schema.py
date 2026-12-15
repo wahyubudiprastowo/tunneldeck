@@ -55,6 +55,37 @@ class ClientSchemaTests(unittest.TestCase):
         self.assertEqual(options["baseURL"], "http://127.0.0.1:41988/v1")
         self.assertEqual(options["apiKey"], "public")
 
+    def test_relay_wiring_supported_follows_the_client_schema(self) -> None:
+        self.cfg.write_text(
+            json.dumps({"providers": {"opencode": {"settings": {}}}})
+        )
+        self.assertFalse(zen_relay.relay_wiring_supported())
+
+        self.cfg.write_text(
+            json.dumps({"provider": {"opencode": {"options": {}}}})
+        )
+        self.assertTrue(zen_relay.relay_wiring_supported())
+
+        self.cfg.unlink()
+        self.assertTrue(zen_relay.relay_wiring_supported())
+
+    def test_wire_action_reports_a_skipped_wire_as_success(self) -> None:
+        from unittest import mock
+
+        import deck_dashboard_win
+
+        api = deck_dashboard_win.DeckDashboardAPI()
+        with mock.patch.object(
+            zen_relay,
+            "wire_client",
+            return_value="relay wiring skipped: keep the official endpoint",
+        ):
+            result = api.relay_wire_action("wire")
+
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["skipped"])
+        self.assertIn("skipped", result["message"])
+
     def test_relay_wired_recognises_both_schemas(self) -> None:
         original = ouc_common.CLIENT_CONFIG_FILE
         ouc_common.CLIENT_CONFIG_FILE = self.cfg

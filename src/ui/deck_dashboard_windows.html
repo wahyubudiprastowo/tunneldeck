@@ -208,6 +208,7 @@
             <button id="btnSvcStart" class="mini primary">Start</button>
             <button id="btnSvcRestart" class="mini">Restart</button>
             <button id="btnSvcStop" class="mini">Stop</button>
+            <button id="btnConnectOpenCode" class="mini primary" title="Close and reopen OpenCode Desktop with the selected tunnel proxy">Reconnect OpenCode</button>
             <button id="btnWireRelay" class="mini">Wire Relay</button>
             <button id="btnUnwireRelay" class="mini">Unwire Relay</button>
           </div>
@@ -623,7 +624,14 @@ async function refreshDeck(){
     const svc=s.service||{};
     put('svcState',svc.loaded?(svc.keeper_running?'Loaded & Running':'Loaded (starting…)'):'Stopped');
     put('svcPort','127.0.0.1:'+svc.proxy_port+(svc.proxy_listening?' (Listening)':' (Not listening)'));
-    put('svcRelay','127.0.0.1:'+svc.relay_port+' · '+(svc.relay_wired?'Wired':'Unwired')+(svc.relay_listening?' (Listening)':' (Offline)'));
+    const relayState=svc.relay_supported===false
+      ?'Not needed (OpenCode 2.5 uses the proxy)'
+      :(svc.relay_wired?'Wired':'Unwired')+(svc.relay_listening?' (Listening)':' (Offline)');
+    put('svcRelay','127.0.0.1:'+svc.relay_port+' · '+relayState);
+    const wireBtn=el('btnWireRelay');
+    if(wireBtn)wireBtn.title=svc.relay_supported===false
+      ?'This OpenCode build keeps its provider on the official endpoint; TunnelDeck carries its traffic through the proxy, so the loopback relay is not used.'
+      :'Point the client provider entry at the loopback relay.';
     put('tunMode',(s.mode||'warp').toUpperCase());
     const modeMap={warp:'btnModeWarp',tor:'btnModeTor',ssh:'btnModeSsh',custom:'btnModeCustom',warp_userspace:'btnModeWarpUs',xray:'btnModeXray',singbox:'btnModeSingbox',i2p:'btnModeI2p'};
     for(const [k,id] of Object.entries(modeMap)){const b=el(id);if(b)b.classList.toggle('is-active',(s.mode||'')===k)}
@@ -781,6 +789,10 @@ el('btnSvcRefresh').onclick=refreshDeck;
 el('btnSvcStart').onclick=()=>runAction('btnSvcStart','svcNote',()=>window.pywebview.api.service_action('start'),refreshDeck);
 el('btnSvcRestart').onclick=()=>runAction('btnSvcRestart','svcNote',()=>window.pywebview.api.service_action('restart'),refreshDeck);
 el('btnSvcStop').onclick=()=>runAction('btnSvcStop','svcNote',()=>window.pywebview.api.service_action('stop'),refreshDeck);
+el('btnConnectOpenCode').onclick=()=>{
+  if(!confirm('TunnelDeck will close and reopen OpenCode Desktop so it picks up the currently selected tunnel proxy. Save any unsaved work first. Continue?')) return;
+  runAction('btnConnectOpenCode','svcNote',()=>window.pywebview.api.connect_opencode(),refreshAll);
+};
 el('btnWireRelay').onclick=()=>runAction('btnWireRelay','svcNote',()=>window.pywebview.api.relay_wire_action('wire'),refreshDeck);
 el('btnUnwireRelay').onclick=()=>runAction('btnUnwireRelay','svcNote',()=>window.pywebview.api.relay_wire_action('unwire'),refreshDeck);
 el('btnFixWarpIso').onclick=()=>runAction('btnFixWarpIso','svcNote',async()=>{const s=await window.pywebview.api.deck_status();return window.pywebview.api.save_settings(s.config.auto_reconnect,s.config.strict_proxy,'isolated')},refreshDeck);

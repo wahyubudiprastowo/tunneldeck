@@ -406,6 +406,20 @@ def _uses_new_provider_schema(cfg: dict) -> bool:
     return "provider" not in cfg and isinstance(cfg.get("providers"), dict)
 
 
+def relay_wiring_supported() -> bool:
+    """True when this client build can be pointed at the loopback relay.
+
+    OpenCode 2.5+ (``providers`` schema) ties the account credential to the
+    official endpoint, so a relay baseURL turns chat into a 429. Those builds
+    are carried by the TunnelDeck proxy instead, and the dashboard must say the
+    relay is not needed rather than reporting it as an outage.
+    """
+    cfg, _err = _load_client_config()
+    if cfg is None:
+        return False
+    return not _uses_new_provider_schema(cfg)
+
+
 def _write_client_config(cfg: dict) -> str:
     """Write the client config as plain UTF-8, keeping unrelated keys as they are."""
     try:

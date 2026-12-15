@@ -124,11 +124,30 @@ class RouteOwnershipTests(unittest.TestCase):
             proxy_chain, "open_socks5_tunnel", side_effect=OSError("node down")
         ), mock.patch.object(
             proxy_chain, "open_http_proxy_tunnel", side_effect=OSError("node down")
-        ):
+        ) as http_tunnel:
             with self.assertRaises(ConnectionError):
                 proxy_chain.open_multi_egress_upstream("opencode.ai", 443, borrowed)
 
+        # A TCP failure is not evidence that the proxy speaks HTTP. Do not add
+        # another five-second handshake against a dead SOCKS route.
+        http_tunnel.assert_not_called()
         borrowed.assert_not_called()
+
+    def test_http_proxy_on_a_socks_entry_gets_scheme_fallback(self) -> None:
+        self.set_mode("custom", "10.0.0.1:8080")
+        tunnel = object()
+
+        with mock.patch.object(
+            proxy_chain,
+            "open_socks5_tunnel",
+            side_effect=ConnectionError("SOCKS5 proxy returned an invalid greeting"),
+        ), mock.patch.object(
+            proxy_chain, "open_http_proxy_tunnel", return_value=tunnel
+        ) as http_tunnel:
+            result = proxy_chain.open_multi_egress_upstream("opencode.ai", 443, None)
+
+        self.assertIs(result, tunnel)
+        http_tunnel.assert_called_once()
 
     def test_warp_mode_still_uses_the_warp_route(self) -> None:
         self.set_mode("warp")

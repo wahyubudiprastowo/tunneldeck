@@ -71,6 +71,14 @@ OpenCode service proxy, and repairs the shims.
 - The keeper starts at logon; the dashboard's Tunnels page can Start/Restart/Stop it.
 - Proxy endpoint: `127.0.0.1:41990`. Apps launched from App Launcher inherit
   `HTTP_PROXY`/`HTTPS_PROXY`, so only those apps use the tunnel IP.
+- After choosing a tunnel, use **Reconnect OpenCode** on the Tunnels page to connect
+  OpenCode Desktop to that route. It checks that the local proxy listener is up, writes
+  the current proxy into OpenCode's persistent `service.json` environment while
+  preserving other settings, restarts OpenCode's background CLI service when available,
+  then relaunches the Electron app with `--proxy-server`. Save work first: this button
+  closes and reopens OpenCode so both processes take the new proxy settings.
+- **Verify IP** reports success only when the TunnelDeck proxy itself reaches the egress
+  check; a working direct PC connection no longer masks a dead selected tunnel.
 
 ### PATH shims (OpenCode CLI and desktop)
 
@@ -98,6 +106,56 @@ Get-Content "$env:LOCALAPPDATA\opencode-unlimited\bin\opencode.cmd"
 `opencode-cli.exe` processes must show `HTTP_PROXY=http://127.0.0.1:41990` in their
 environment; a random `:54xxx` port means a legacy `zen_lane.py` shim came back.
 
+### End-to-end check: OpenCode really crosses the proxy
+
+`tools\e2e_opencode_proxy.py` starts a TunnelDeck proxy from this checkout,
+launches the real OpenCode client with the same proxy variables the shims use,
+and logs every SOCKS connection it carries. The default mock mode maps a
+non-resolvable provider host through the proxy, so the reply can only arrive
+when OpenCode used TunnelDeck. Live mode chains that SOCKS hop into the running
+Xray/sing-box listener and also compares the proxied and direct egress IPs.
+
+```powershell
+# Mock provider: no account or tunnel needed
+set OPENCODE_BIN=%LOCALAPPDATA%\opencode-unlimited\bin\opencode.cmd
+python tools\e2e_opencode_proxy.py
+
+# Real provider through the active tunnel's SOCKS listener
+set E2E_LIVE=1
+set E2E_MODEL=opencode/deepseek-v4.1-flash-free
+set E2E_XRAY_SOCKS=127.0.0.1:9050   # Xray :40081, Tor :9050, sing-box when selected
+set OPENCODE_BIN=%LOCALAPPDATA%\opencode-unlimited\bin\opencode.cmd
+python tools\e2e_opencode_proxy.py
+```
+
+A run ends with `RESULT ok=True`, prints the model reply, and in live mode shows
+`EGRESS proxied=... direct=...` with two different addresses. The script writes
+only to the system temp directory, never to the live lane files. It was verified
+on the Windows host with OpenCode 2.5.1 in both modes, including lowercase-only
+`https_proxy`/`http_proxy` (the shape `service.json` already uses). Point
+`E2E_XRAY_SOCKS` at whichever listener the active mode owns — live mode fails with a
+timeout if it chains into a port the keeper is not running. `E2E_TIMEOUT` (seconds) and
+`E2E_PROMPT` override the client timeout and prompt; a directive prompt such as
+"Do not use any tools. Output only: OK" keeps a chatty model from treating the audit as a
+coding task.
+
+For the installed paths, run each model through the shim and check the desktop service:
+
+```powershell
+call "%LOCALAPPDATA%\opencode-unlimited\bin\opencode.cmd" run --format json `
+  --model opencode/nemotron-3.5-lightning-free "Do not use any tools. Output only: OK" < NUL
+
+# The background service that the desktop app uses must hold the proxy connections
+Get-NetTCPConnection -State Established |
+  Where-Object { $_.RemotePort -eq 41990 } |
+  Group-Object OwningProcess
+```
+
+A healthy service shows established connections to `127.0.0.1:41990`, and a connection
+snapshot taken during a run must not show any direct `:443` sockets from OpenCode
+processes — only loopback endpoints (`41990` proxy, `28894` service, PTY pipes).
+
+
 ### OpenCode 2.5 and the model relay
 
 Windows ships OpenCode 2.5.x, whose config stores providers under `providers` with
@@ -110,6 +168,12 @@ generation) is answered with `429 FreeUsageLimitError`.
 TunnelDeck therefore leaves `providers.opencode` at the official endpoint and relies on the shim's
 `HTTP(S)_PROXY` plus the desktop app's `--proxy-server` for per-app tunnelling. The relay
 toggle reports `relay wiring skipped…` instead of writing a baseURL that would break chat.
+The Tunnels page reflects that in the Model Relay card as
+`Not needed (OpenCode 2.5 uses the proxy)` instead of the misleading `Unwired (Offline)`,
+and a skipped wire is reported as a success with the explanation above. On builds that still
+use the legacy `provider` block the relay works as before and the card shows
+`Wired`/`Unwired` plus the listener state. The background keeper only binds `:41988` when
+the client is actually wired, so an "offline" relay on OpenCode 2.5 is expected, not a fault.
 Egress rotation still happens at the proxy (`41990`) for WARP/Xray/Tor/custom modes.
 
 A `429` from `curl` is not a quota reading: the free gate accepts a real OpenCode request
@@ -165,11 +229,15 @@ can look hung. Workarounds that return immediately:
 call "%LOCALAPPDATA%\opencode-unlimited\bin\opencode.cmd" run --format json --model opencode/big-pickle "hi" < NUL
 ```
 
-`opencode run --server` needs the API password from `%USERPROFILE%\.config\opencode\service.json`
-in `OPENCODE_PASSWORD`; `opencode api` reads it itself. The desktop app's own service
-(`opencode-cli.exe serve --service`) is unaffected. The PATH shims still export
-`HTTP(S)_PROXY`/`ALL_PROXY` to `127.0.0.1:41990`, so every CLI invocation follows the
-active TunnelDeck tunnel.
+`opencode run --server <url>` needs the API password from
+`%USERPROFILE%\.config\opencode\service.json` in `OPENCODE_PASSWORD`; `opencode api` reads it
+itself and talks to the background service. `run` without `--server`/`--standalone` also uses
+that service, while `--standalone` starts a private server in the same process. Either way the
+model call is made by a process that holds `HTTP(S)_PROXY`; the desktop service keeps its
+connections to `127.0.0.1:41990` open between requests, and `--standalone` inherits the shim
+environment. The PATH shims export `HTTP(S)_PROXY`/`ALL_PROXY` to `127.0.0.1:41990` and
+overwrite any stale value inherited from the shell, so every CLI invocation follows the active
+TunnelDeck tunnel even when a dead proxy is already set.
 
 ### Xray engine (:40081)
 

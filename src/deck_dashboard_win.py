@@ -76,6 +76,7 @@ class DeckDashboardAPI:
         import deck_tunnels_win as deck_tunnels
         import ouc_firewall
         import tor_manager
+        import zen_relay
         from ouc_common import (
             RELAY_PORT,
             find_opencode_cli,
@@ -136,6 +137,7 @@ class DeckDashboardAPI:
                 "relay_port": RELAY_PORT,
                 "relay_listening": deck_core.port_open(RELAY_PORT),
                 "relay_wired": model_relay_wired(),
+                "relay_supported": zen_relay.relay_wiring_supported(),
             },
             "config": cfg,
             "egress": egress,
@@ -395,7 +397,13 @@ class DeckDashboardAPI:
         from ouc_common import model_relay_wired
         if action == "wire":
             msg = zen_relay.wire_client()
-            return {"ok": model_relay_wired(), "message": msg}
+            skipped = msg.startswith("relay wiring skipped")
+            # Skipping is the correct outcome for OpenCode 2.5+, not a failure.
+            return {
+                "ok": skipped or model_relay_wired(),
+                "skipped": skipped,
+                "message": msg,
+            }
         if action == "unwire":
             msg = zen_relay.unwire_client()
             return {"ok": not model_relay_wired(), "message": msg}
@@ -519,6 +527,59 @@ class DeckDashboardAPI:
         import deck_core_win as deck_core
         ok, msg = deck_core.relaunch_app_through_proxy(app_path, extra_args=extra_args)
         return {"ok": ok, "message": msg}
+
+    def connect_opencode(self) -> dict:
+        """Restart OpenCode with the selected TunnelDeck route."""
+        import deck_core_win as deck_core
+        from ouc_common import (
+            find_opencode_cli,
+            find_opencode_desktop,
+            opencode_command,
+            run_hidden,
+        )
+
+        app_path = find_opencode_desktop()
+        if not app_path:
+            return {
+                "ok": False,
+                "message": "OpenCode Desktop was not found. Install it or choose its OpenCode.exe in the App Launcher.",
+            }
+        port = int(deck_core.load_config().get("proxy_port", deck_core.DECK_PROXY_PORT))
+        if not deck_core.port_open(port):
+            return {
+                "ok": False,
+                "message": (
+                    f"TunnelDeck proxy :{port} is offline. Start the Keeper and confirm "
+                    "the selected tunnel is running before restarting OpenCode."
+                ),
+            }
+        wired, wire_msg = deck_core.wire_opencode_service_proxy(port)
+        if not wired:
+            return {"ok": False, "message": wire_msg}
+
+        service_note = ""
+        cli_path = find_opencode_cli()
+        if cli_path:
+            try:
+                result = run_hidden(
+                    opencode_command(cli_path, ["service", "restart"]),
+                    timeout=15.0,
+                )
+                if result.returncode == 0:
+                    service_note = " OpenCode background service restarted."
+                else:
+                    detail = (result.stderr or result.stdout or "").strip()
+                    service_note = (
+                        " OpenCode service restart was not confirmed"
+                        + (f": {detail}" if detail else ".")
+                    )
+            except Exception as exc:
+                service_note = f" OpenCode service restart failed: {exc}"
+        else:
+            service_note = " OpenCode CLI service was not found; desktop proxy will still be applied."
+
+        ok, msg = deck_core.relaunch_app_through_proxy(app_path)
+        return {"ok": ok, "message": f"{msg} {wire_msg}{service_note}"}
 
     def stop_app(self, app_path: str) -> dict:
         import deck_core_win as deck_core
@@ -649,7 +710,16 @@ def main() -> int:
             min_size=(780, 560),
             text_select=True,
         )
-        webview.start(debug=False)
+        icon = _resource("src", "assets", "TunnelDeck.ico")
+        start_kwargs: dict = {"debug": False}
+        if icon.is_file():
+            start_kwargs["icon"] = str(icon)
+        try:
+            webview.start(**start_kwargs)
+        except TypeError:
+            # Older pywebview releases do not accept an icon argument; the
+            # executable's own icon is used in that case.
+            webview.start(debug=False)
     except Exception as exc:
         _log_crash()
         _fatal(f"TunnelDeck error: {exc}\n\nSee {ROOT / 'src'}")

@@ -652,19 +652,30 @@ def open_multi_egress_upstream(host: str, port: int, warp_fallback_fn) -> socket
                     )
                 except Exception as e:
                     last_err = e
-                    # Some proxies are configured with the wrong scheme.
-                    try:
-                        return open_http_proxy_tunnel(
-                            host,
-                            port,
-                            phost,
-                            pport,
-                            timeout=5.0,
-                            username=puser,
-                            password=ppass,
-                        )
-                    except Exception:
-                        pass
+                    # A wrong scheme is recognizable from the SOCKS greeting:
+                    # an HTTP proxy sends an HTTP status line where SOCKS5
+                    # expects version 5. Do not spend another five seconds
+                    # trying HTTP after a refused connection, timeout, auth
+                    # failure, or a SOCKS CONNECT failure. TunnelDeck's local
+                    # Xray/sing-box/WARP SOCKS listeners commonly stay open
+                    # while their upstream is unavailable; the old unconditional
+                    # retry made every failed OpenCode connect take ~11s.
+                    if (
+                        isinstance(e, ConnectionError)
+                        and "invalid greeting" in str(e).lower()
+                    ):
+                        try:
+                            return open_http_proxy_tunnel(
+                                host,
+                                port,
+                                phost,
+                                pport,
+                                timeout=5.0,
+                                username=puser,
+                                password=ppass,
+                            )
+                        except Exception:
+                            pass
             # If current node failed and we have more nodes, advance pool to next node
             if len(specs) > 1:
                 advance_custom_proxy()
