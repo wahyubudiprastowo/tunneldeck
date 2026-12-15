@@ -26,7 +26,7 @@ TunnelDeck on macOS reuses the cross-platform Python core (`deck_core.py`,
 
 ```sh
 ./build-macos-tunneldeck.sh          # dist/TunnelDeck.app
-./build-macos-tunneldeck.sh --dmg    # dist/TunnelDeck-6.0.0.dmg
+./build-macos-tunneldeck.sh --dmg    # dist/TunnelDeck-6.0.1.dmg
 ```
 
 The bundle is ad-hoc signed, carries its own Python runtime, `TunnelDeck.icns`

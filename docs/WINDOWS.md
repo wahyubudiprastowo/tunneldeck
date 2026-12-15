@@ -41,7 +41,7 @@ provisions `.venv-win` automatically.
 
 ## Installing (in place, keeps existing TunnelDeck state)
 
-Download `TunnelDeck-6.0.0-Setup.exe` from
+Download `TunnelDeck-6.0.1-Setup.exe` from
 [Releases](https://github.com/wahyubudiprastowo/tunneldeck/releases) and run it.
 The Setup EXE installs to
 `%LOCALAPPDATA%\opencode-unlimited\tunneldeck-app`, creates the Desktop/Start

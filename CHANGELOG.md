@@ -2,6 +2,40 @@
 
 Newest first. Version numbers match the badge in the README.
 
+## 6.0.1
+
+Windows routing fixes, plus an honest model-relay status for OpenCode 2.5.
+
+### Fixed
+
+- **Reconnect OpenCode.** New dashboard action on the Tunnels page writes the
+  current proxy into OpenCode's `service.json`, restarts the background CLI
+  service, and relaunches the desktop app with `--proxy-server`. Previously the
+  desktop could be reopened while its long-running service kept an old or dead
+  proxy environment.
+- **Verify IP.** Success now requires the TunnelDeck proxy itself to reach the
+  egress check; a working direct connection no longer masks a dead tunnel.
+- **Fast failure.** A refused, timed-out, or CONNECT-refused SOCKS route is no
+  longer retried as HTTP, which used to add five seconds to every failed
+  OpenCode request. The scheme fallback remains for a non-SOCKS greeting.
+- **Model relay status.** OpenCode 2.5 keeps its provider on the official
+  endpoint, so the Tunnels card shows `Not needed (OpenCode 2.5 uses the proxy)`
+  instead of a misleading `Unwired (Offline)`, and a skipped wire is reported
+  as a success with the reason.
+
+### Changed
+
+- The Windows executable now carries version metadata, and the dashboard passes
+  the TunnelDeck icon to pywebview so the window icon is correct even when run
+  from source.
+
+### Tests
+
+- New Windows regressions for tunnel mapping, service wiring, Verify IP, and
+  Reconnect OpenCode.
+- `tools/e2e_opencode_proxy.py` runs OpenCode through a logging proxy hop, with
+  mock and live modes; `docs/WINDOWS.md` documents the per-model audit.
+
 ## 6.0
 
 Renamed the product to **TunnelDeck**. Display names, executable names, bundle
