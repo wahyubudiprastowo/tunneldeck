@@ -181,12 +181,18 @@ Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
 schtasks /End /TN $task 2>$null | Out-Null
 Start-Sleep -Milliseconds 600
 $action = New-ScheduledTaskAction -Execute $exe -Argument '--keeper' -WorkingDirectory $target
-$trigger = New-ScheduledTaskTrigger -AtLogOn
+# The keeper must survive like launchd KeepAlive on macOS: no 72-hour
+# execution limit, restart on failure, run on battery, and retry every five
+# minutes if the process is ever gone.
+$logonTrigger = New-ScheduledTaskTrigger -AtLogOn
+$repairTrigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
 $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $principal = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-    -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
-Register-ScheduledTask -TaskName $task -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+    -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) `
+    -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) `
+    -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName $task -Action $action -Trigger $logonTrigger,$repairTrigger -Principal $principal -Settings $settings -Force | Out-Null
 Start-ScheduledTask -TaskName $task
 Write-Host "Scheduled task: $task (running)"
 
