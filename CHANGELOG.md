@@ -2,6 +2,30 @@
 
 Newest first. Version numbers match the badge in the README.
 
+## 6.0.2
+
+Windows keeper stability, and macOS OpenCode routing parity.
+
+### Fixed
+
+- **Windows keeper stopped after 72 hours.** `deck_service_win.register()` used
+  `schtasks /Create` defaults, so any re-registration replaced the hardened task
+  with a 72-hour `ExecutionTimeLimit`, no restart and no periodic trigger. Task
+  Scheduler terminated the keeper (`0x41306`) three days after it started and
+  the proxy stayed offline until the next logon. The task is now registered
+  from XML with `ExecutionTimeLimit=PT0S`, restart on failure, battery-friendly
+  settings and a five-minute repetition trigger; starting a stopped task
+  re-registers it first. The installer uses the same settings.
+- **macOS OpenCode routed through TunnelDeck.** `service.json` receives the
+  `HTTP(S)_PROXY` / `ALL_PROXY` environment for the selected TunnelDeck proxy,
+  and the dashboard gains Reconnect OpenCode, which stops the background CLI
+  service and relaunches the app so the service inherits the proxy env. A
+  config with only the modern `providers` schema uses the proxy and reports the
+  relay as `Not needed`. A hybrid config that still has an active legacy
+  `provider.opencode` entry must keep the loopback relay alive; treating an
+  unrelated modern provider as proof the relay was unused caused
+  `ECONNREFUSED` on `127.0.0.1:41988`.
+
 ## 6.0.1
 
 Windows routing fixes, plus an honest model-relay status for OpenCode 2.5.

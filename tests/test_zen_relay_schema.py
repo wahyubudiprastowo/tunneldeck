@@ -86,6 +86,29 @@ class ClientSchemaTests(unittest.TestCase):
         self.assertTrue(result["skipped"])
         self.assertIn("skipped", result["message"])
 
+    def test_hybrid_config_keeps_legacy_opencode_relay_active(self) -> None:
+        hybrid = {
+            "provider": {"opencode": {"options": {"baseURL": "http://127.0.0.1:41988/v1"}}},
+            "providers": {"github-copilot": {"settings": {}}},
+        }
+        self.cfg.write_text(json.dumps(hybrid))
+
+        self.assertTrue(zen_relay.relay_wiring_supported())
+        message = zen_relay.wire_client("http://127.0.0.1:41988/v1")
+        self.assertIn("41988", message)
+        self.assertEqual(
+            json.loads(self.cfg.read_text())["provider"]["opencode"]["options"]["baseURL"],
+            "http://127.0.0.1:41988/v1",
+        )
+
+        original = ouc_common.CLIENT_CONFIG_FILE
+        ouc_common.CLIENT_CONFIG_FILE = self.cfg
+        self.addCleanup(lambda: setattr(ouc_common, "CLIENT_CONFIG_FILE", original))
+        self.assertTrue(
+            ouc_common.model_relay_wired(41988),
+            "the active legacy OpenCode entry needs its local relay listener",
+        )
+
     def test_relay_wired_recognises_both_schemas(self) -> None:
         original = ouc_common.CLIENT_CONFIG_FILE
         ouc_common.CLIENT_CONFIG_FILE = self.cfg

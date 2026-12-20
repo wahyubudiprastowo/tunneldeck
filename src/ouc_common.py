@@ -145,13 +145,15 @@ def model_relay_wired(port: int | None = None) -> bool:
         return False
     if not isinstance(cfg, dict):
         return False
-    # OpenCode v2 writes "providers"; older configs and the macOS client use
-    # "provider". Check both so the relay is actually started on Windows.
+    # OpenCode merges config layers, and a modern "providers" block for an
+    # unrelated integration does not prove that the legacy OpenCode provider
+    # is inactive. Inspect both blocks: the running desktop's /api/provider
+    # endpoint can still expose the legacy opencode baseURL.
     providers: dict = {}
     for key in ("provider", "providers"):
-        value = cfg.get(key)
-        if isinstance(value, dict):
-            providers.update(value)
+        block = cfg.get(key)
+        if isinstance(block, dict):
+            providers.update(block)
     needle = f"127.0.0.1:{port}"
     for entry in providers.values():
         if not isinstance(entry, dict):
@@ -284,6 +286,37 @@ def find_opencode_cli() -> str | None:
             continue
         return found
     return None
+
+
+def find_opencode_desktop_cli() -> str | None:
+    """Locate the CLI that manages OpenCode Desktop's background service.
+
+    The desktop app ships its own ``opencode-cli`` under the per-user support
+    directory and runs it as ``opencode-cli serve --service``. A standalone
+    ``opencode`` on PATH belongs to a different installation, so restarting the
+    desktop service has to use the bundled binary.
+    """
+    if sys.platform == "darwin":
+        cli_root = Path.home() / "Library" / "Application Support" / "ai.opencode.desktop" / "cli"
+        names = ("opencode-cli",)
+    else:
+        appdata = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+        cli_root = appdata / "ai.opencode.desktop" / "cli"
+        names = ("opencode-cli.exe", "opencode-cli")
+    if not cli_root.is_dir():
+        return None
+    found: list[Path] = []
+    for name in names:
+        for p in cli_root.rglob(name):
+            try:
+                if p.is_file():
+                    found.append(p)
+            except OSError:
+                pass
+    if not found:
+        return None
+    # Several archived versions can coexist; the running service is the last one.
+    return str(max(found, key=lambda p: p.stat().st_mtime))
 
 
 def opencode_command(exe: str, args: list[str]) -> list[str]:

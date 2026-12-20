@@ -395,15 +395,23 @@ def _load_client_config() -> tuple[dict | None, str]:
 
 
 def _uses_new_provider_schema(cfg: dict) -> bool:
-    """True for the OpenCode 2.5+ config shape (providers, no legacy provider).
+    """True for OpenCode config that has no active legacy OpenCode provider.
 
     Those builds only attach the account credential when the provider still
     points at the official endpoint.  A loopback ``baseURL`` makes the client
     send ``Bearer public`` (or the key without the org header), so even the
     conversation-title request is answered with ``429 FreeUsageLimitError``.
     Leave the provider alone and let the per-app proxy carry the traffic.
+
+    OpenCode can merge a modern ``providers`` block with a legacy ``provider``
+    block. Do not infer the runtime schema from the presence of unrelated
+    modern providers (for example github-copilot): the legacy OpenCode provider
+    can remain active and point at the relay. In that case the relay must run.
     """
-    return "provider" not in cfg and isinstance(cfg.get("providers"), dict)
+    legacy = cfg.get("provider")
+    if isinstance(legacy, dict) and isinstance(legacy.get("opencode"), dict):
+        return False
+    return isinstance(cfg.get("providers"), dict) and bool(cfg["providers"])
 
 
 def relay_wiring_supported() -> bool:
