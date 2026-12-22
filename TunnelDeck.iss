@@ -3,8 +3,8 @@
 [Setup]
 AppId={{6F1D3E2A-9C4B-4B7E-9F21-7A5D8C3B1E04}
 AppName=TunnelDeck
-AppVersion=6.0.2
-AppVerName=TunnelDeck 6.0.2
+AppVersion=6.0.3
+AppVerName=TunnelDeck 6.0.3
 AppPublisher=wahyubudiprastowo
 AppPublisherURL=https://github.com/wahyubudiprastowo/tunneldeck
 AppSupportURL=https://github.com/wahyubudiprastowo/tunneldeck/issues
@@ -14,7 +14,7 @@ DisableDirPage=yes
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
 OutputDir=dist-win\installer
-OutputBaseFilename=TunnelDeck-6.0.2-Setup
+OutputBaseFilename=TunnelDeck-6.0.3-Setup
 SetupIconFile=src\assets\TunnelDeck.ico
 UninstallDisplayIcon={app}\TunnelDeck.exe
 Compression=lzma2/max

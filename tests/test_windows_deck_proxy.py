@@ -606,9 +606,14 @@ class WindowsDashboardOpenCodeUiTests(unittest.TestCase):
         assigned = html.index("Assigned Apps (Multi-App Pool)")
         self.assertLess(apps, reconnect)
         self.assertLess(reconnect, assigned)
-        self.assertIn('id="ocProfilesPanel"', html)
-        self.assertIn("add_opencode_profile", html)
-        self.assertIn("launch_opencode_profile", html)
+        self.assertIn('id="appProfilesPanel"', html)
+        self.assertIn('id="instAppSelect"', html)
+        self.assertIn('id="instRouteSelect"', html)
+        self.assertIn("app_profiles", html)
+        self.assertIn("add_app_profile", html)
+        self.assertIn("launch_app_profile", html)
+        self.assertIn("update_app_profile", html)
+        self.assertNotIn("OpenCode Instances (Different Proxies)", html)
 
     def test_windows_ui_generator_matches_checked_in_file(self) -> None:
         sys.path.insert(0, str(ROOT / "tools"))
@@ -617,6 +622,353 @@ class WindowsDashboardOpenCodeUiTests(unittest.TestCase):
         source = (ROOT / "src" / "ui" / "deck_dashboard.html").read_text(encoding="utf-8")
         target = (ROOT / "src" / "ui" / "deck_dashboard_windows.html").read_text(encoding="utf-8")
         self.assertEqual(make_windows_ui.render(source), target)
+
+
+class WindowsGenericAppProfileTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = Path(self._tmp.name)
+        patchers = (
+            mock.patch.object(deck_core_win, "DECK_DIR", self.base),
+            mock.patch.object(deck_core_win, "DECK_LOGS_DIR", self.base / "logs"),
+            mock.patch.object(deck_core_win, "DECK_LOCKS_DIR", self.base / "locks"),
+            mock.patch.object(deck_core_win, "DECK_CONFIG_FILE", self.base / "config.json"),
+            mock.patch.object(deck_core_win, "DECK_EGRESS_FILE", self.base / "egress_mode.json"),
+            mock.patch.object(deck_core_win, "DECK_PROXY_INDEX_FILE", self.base / "proxy_index.txt"),
+            mock.patch.object(deck_core_win, "DECK_PROXY_LOG", self.base / "logs" / "proxy.log"),
+            mock.patch.object(deck_core_win, "DECK_RELAY_LOG", self.base / "logs" / "relay.log"),
+            mock.patch.object(deck_core_win, "DECK_RENEW_FILE", self.base / "renew_state.json"),
+            mock.patch.object(deck_core_win, "DECK_TOR_RENEW_FILE", self.base / "tor_renew_state.json"),
+            mock.patch.object(deck_core_win, "_installed_map", return_value={}),
+        )
+        for patcher in patchers:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        import deck_app_profiles_win
+
+        self.app_profiles = deck_app_profiles_win
+
+    def _make_exe(self, name: str) -> Path:
+        exe = self.base / name
+        exe.write_bytes(b"MZ")
+        return exe
+
+    def test_route_catalog_offers_existing_tunnel_options_directly(self) -> None:
+        with mock.patch.object(deck_core_win, "port_open", return_value=True):
+            routes = self.app_profiles.app_route_catalog()
+        by_key = {route["key"]: route for route in routes}
+        self.assertEqual(
+            set(by_key),
+            {"primary", "warp_userspace", "xray", "singbox", "tor", "i2p", "ssh", "custom"},
+        )
+        self.assertEqual(
+            by_key["warp_userspace"]["proxy"],
+            f"socks5://127.0.0.1:{deck_tunnels_win.WARP_USERSPACE_PORT}",
+        )
+        self.assertEqual(
+            by_key["xray"]["proxy"],
+            f"socks5://127.0.0.1:{deck_tunnels_win.XRAY_SOCKS_PORT}",
+        )
+        self.assertEqual(
+            by_key["singbox"]["proxy"],
+            f"socks5://127.0.0.1:{deck_tunnels_win.SINGBOX_PROFILE_PORT}",
+        )
+        self.assertEqual(
+            by_key["i2p"]["proxy"],
+            f"http://127.0.0.1:{deck_tunnels_win.I2PD_HTTP_PORT}",
+        )
+        self.assertTrue(by_key["xray"]["available"])
+        self.assertEqual(by_key["primary"]["kind"], "primary")
+        self.assertEqual(by_key["custom"]["kind"], "custom")
+
+    def test_add_update_and_remove_generic_app_instances(self) -> None:
+        browser = self._make_exe("Browser.exe")
+        notes = self._make_exe("Notes.exe")
+        with mock.patch.object(deck_core_win, "port_open", return_value=True):
+            ok, msg, profiles = self.app_profiles.add_app_profile(
+                str(browser), "Browser 2", "xray", ""
+            )
+            self.assertTrue(ok, msg)
+            self.assertEqual(profiles[0]["id"], "app-1")
+            self.assertEqual(profiles[0]["port"], self.app_profiles.APP_PROFILE_PORT_BASE)
+            self.assertEqual(profiles[0]["route"], "xray")
+            self.assertEqual(profiles[0]["proxy"], "")
+
+            ok, msg, profiles = self.app_profiles.add_app_profile(
+                str(notes), "Notes 2", "custom", "socks5://127.0.0.1:40082"
+            )
+            self.assertTrue(ok, msg)
+            self.assertEqual([p["id"] for p in profiles], ["app-1", "app-2"])
+            self.assertEqual(profiles[1]["port"], self.app_profiles.APP_PROFILE_PORT_BASE + 1)
+            self.assertEqual(profiles[1]["route"], "custom")
+            self.assertEqual(profiles[1]["proxy"], "socks5://127.0.0.1:40082")
+
+            ok, msg, profiles = self.app_profiles.update_app_profile(
+                "app-1", "Browser Work", "tor", ""
+            )
+            self.assertTrue(ok, msg)
+            updated = self.app_profiles.get_app_profile("app-1")
+            assert updated is not None
+            self.assertEqual(updated["name"], "Browser Work")
+            self.assertEqual(updated["route"], "tor")
+            self.assertEqual(updated["proxy"], "")
+
+            info = self.app_profiles.app_profile_route_info(updated)
+            self.assertTrue(info["dedicated"])
+            self.assertEqual(info["port"], self.app_profiles.APP_PROFILE_PORT_BASE)
+            self.assertEqual(
+                info["egress"]["custom_proxy"],
+                f"socks5://127.0.0.1:{getattr(__import__('tor_manager'), 'TOR_DEFAULT_SOCKS_PORT', 9050)}",
+            )
+
+            ok, msg, profiles = self.app_profiles.remove_app_profile("app-2")
+            self.assertTrue(ok, msg)
+            self.assertEqual([p["id"] for p in profiles], ["app-1"])
+
+    def test_invalid_custom_route_is_rejected(self) -> None:
+        browser = self._make_exe("Browser.exe")
+        ok, msg, profiles = self.app_profiles.add_app_profile(
+            str(browser), "Bad", "custom", "not a proxy::"
+        )
+        self.assertFalse(ok)
+        self.assertIn("Invalid proxy", msg)
+        self.assertEqual(profiles, [])
+
+    def test_chromium_instance_launches_with_isolated_profile_and_route(self) -> None:
+        browser = self._make_exe("Browser.exe")
+        with mock.patch.object(deck_core_win, "port_open", return_value=True), \
+             mock.patch.object(deck_core_win, "_is_chromium", return_value=True):
+            ok, msg, _profiles = self.app_profiles.add_app_profile(
+                str(browser), "Browser 2", "xray", ""
+            )
+            self.assertTrue(ok, msg)
+            profile = self.app_profiles.get_app_profile("app-1")
+            assert profile is not None
+            info = self.app_profiles.app_profile_route_info(profile)
+            fingerprint = self.app_profiles.app_profile_fingerprint(profile)
+            self.app_profiles.write_app_profile_proxy_state(
+                profile, fingerprint, info["port"], info["label"]
+            )
+            with mock.patch.object(
+                self.app_profiles, "_app_profile_pids", return_value=[]
+            ), mock.patch.object(
+                deck_core_win.subprocess, "Popen"
+            ) as popen:
+                popen.return_value = SimpleNamespace(pid=4321)
+                ok, message = self.app_profiles.launch_app_profile("app-1")
+
+        self.assertTrue(ok, message)
+        args = popen.call_args.args[0]
+        self.assertEqual(args[0], str(browser))
+        self.assertIn(
+            f"--proxy-server=http://127.0.0.1:{self.app_profiles.APP_PROFILE_PORT_BASE}",
+            args,
+        )
+        self.assertIn(
+            f"--user-data-dir={self.base / 'app_profiles' / 'app-1' / 'user-data'}",
+            args,
+        )
+        self.assertIn("--tunneldeck-profile=app-1", args)
+        env = popen.call_args.kwargs["env"]
+        self.assertEqual(env["TUNNELDECK_APP_PROFILE"], "app-1")
+        self.assertEqual(
+            env["HTTPS_PROXY"],
+            f"http://127.0.0.1:{self.app_profiles.APP_PROFILE_PORT_BASE}",
+        )
+        self.assertEqual(
+            env["APPDATA"], str(self.base / "app_profiles" / "app-1" / "appdata")
+        )
+        self.assertIn("Isolated Chromium/Electron profile", message)
+        instance = json.loads(
+            (self.base / "app_profiles" / "app-1" / "instance.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(instance["pid"], 4321)
+        self.assertEqual(instance["route"], "xray")
+        self.assertEqual(instance["port"], self.app_profiles.APP_PROFILE_PORT_BASE)
+
+    def test_engine_route_launch_waits_for_selected_tunnel_to_listen(self) -> None:
+        browser = self._make_exe("Browser.exe")
+        with mock.patch.object(deck_core_win, "port_open", return_value=True):
+            ok, msg, _profiles = self.app_profiles.add_app_profile(
+                str(browser), "Browser Tor", "tor", ""
+            )
+        self.assertTrue(ok, msg)
+        with mock.patch.object(deck_core_win, "port_open", return_value=False), \
+             mock.patch.object(
+                deck_core_win.subprocess, "Popen"
+             ) as popen:
+            ok, message = self.app_profiles.launch_app_profile("app-1")
+        self.assertFalse(ok)
+        self.assertIn("is not running", message)
+        popen.assert_not_called()
+
+    def test_keeper_reconciles_and_swaps_generic_app_profile_listeners(self) -> None:
+        import deck_keeper_win
+
+        browser = self._make_exe("Browser.exe")
+        other = self._make_exe("Other.exe")
+        with mock.patch.object(deck_core_win, "port_open", return_value=True):
+            self.app_profiles.add_app_profile(str(browser), "Browser 2", "xray", "")
+            self.app_profiles.add_app_profile(str(other), "Other 2", "tor", "")
+        created: list = []
+
+        def fake_start(port, egress=None):
+            srv = SimpleNamespace(shutdown=mock.Mock(), server_close=mock.Mock())
+            created.append((port, egress, srv))
+            return srv, port, ""
+
+        state: dict = {}
+        with mock.patch.object(deck_core_win, "port_open", return_value=False), \
+             mock.patch.object(
+                deck_keeper_win.zen_proxy, "start_proxy_server", side_effect=fake_start
+            ):
+            deck_keeper_win._reconcile_app_profile_listeners(state)
+
+        self.assertEqual(
+            [item[0] for item in created],
+            [self.app_profiles.APP_PROFILE_PORT_BASE, self.app_profiles.APP_PROFILE_PORT_BASE + 1],
+        )
+        self.assertEqual(created[0][1]["custom_proxy"], "socks5://127.0.0.1:40081")
+        self.assertIn("socks5://127.0.0.1:9050", created[1][1]["custom_proxy"])
+        self.assertEqual(sorted(state), ["app-1", "app-2"])
+        candidate = self.app_profiles.get_app_profile("app-1") or {}
+        published = self.app_profiles.read_app_profile_proxy_state(candidate)
+        self.assertEqual(published["port"], self.app_profiles.APP_PROFILE_PORT_BASE)
+        self.assertEqual(
+            published["fingerprint"], self.app_profiles.app_profile_fingerprint(candidate)
+        )
+
+        # Same routes leave both listeners untouched.
+        with mock.patch.object(deck_core_win, "port_open", return_value=True), \
+             mock.patch.object(
+                deck_keeper_win.zen_proxy, "start_proxy_server", side_effect=fake_start
+            ):
+            deck_keeper_win._reconcile_app_profile_listeners(state)
+        self.assertEqual(len(created), 2)
+
+        # Switching the route restarts only that instance's listener.
+        ok, msg, _profiles = self.app_profiles.update_app_profile(
+            "app-1", "Browser 2", "singbox", ""
+        )
+        self.assertTrue(ok, msg)
+        with mock.patch.object(deck_core_win, "port_open", return_value=True), \
+             mock.patch.object(
+                deck_keeper_win.zen_proxy, "start_proxy_server", side_effect=fake_start
+            ):
+            deck_keeper_win._reconcile_app_profile_listeners(state)
+        self.assertEqual(len(created), 3)
+        created[0][2].shutdown.assert_called_once()
+        created[0][2].server_close.assert_called_once()
+        self.assertEqual(created[2][1]["custom_proxy"], "socks5://127.0.0.1:40082")
+
+        # Removing an app profile stops its listener.
+        ok, msg, _profiles = self.app_profiles.remove_app_profile("app-2")
+        self.assertTrue(ok, msg)
+        with mock.patch.object(deck_core_win, "port_open", return_value=True), \
+             mock.patch.object(
+                deck_keeper_win.zen_proxy, "start_proxy_server", side_effect=fake_start
+            ):
+            deck_keeper_win._reconcile_app_profile_listeners(state)
+        self.assertEqual(sorted(state), ["app-1"])
+        created[1][2].shutdown.assert_called_once()
+
+    def test_generic_profile_pids_respect_markers_and_environment(self) -> None:
+        browser = self._make_exe("Browser.exe")
+        with mock.patch.object(deck_core_win, "port_open", return_value=True):
+            self.app_profiles.add_app_profile(str(browser), "Browser 2", "xray", "")
+            self.app_profiles.add_app_profile(str(browser), "Browser 3", "tor", "")
+        exe = str(browser)
+
+        def fake_environ():
+            return {}
+
+        class Proc:
+            def __init__(self, info, env=None):
+                self.info = info
+                self._env = env or {}
+                self.pid = info["pid"]
+
+            def environ(self):
+                return self._env
+
+            def children(self, recursive=True):
+                return []
+
+        fakes = [
+            Proc({
+                "pid": 100,
+                "name": "Browser.exe",
+                "exe": exe,
+                "cmdline": [exe, "--tunneldeck-profile=app-1"],
+            }),
+            Proc({
+                "pid": 200,
+                "name": "Browser.exe",
+                "exe": exe,
+                "cmdline": [exe, "--tunneldeck-profile=app-2"],
+            }),
+            Proc({
+                "pid": 300,
+                "name": "Browser.exe",
+                "exe": exe,
+                "cmdline": [exe],
+            }),
+            Proc({
+                "pid": 400,
+                "name": "Browser.exe",
+                "exe": exe,
+                "cmdline": [exe],
+            }, {"TUNNELDECK_APP_PROFILE": "app-1"}),
+            Proc({
+                "pid": 500,
+                "name": "Browser.exe",
+                "exe": exe,
+                "cmdline": [exe],
+            }, {"TUNNELDECK_APP_PROFILE": "app-2"}),
+        ]
+        fake_psutil = SimpleNamespace(
+            process_iter=lambda attrs=None: fakes,
+            Process=lambda pid: SimpleNamespace(children=lambda recursive=True: []),
+        )
+        with mock.patch.dict(sys.modules, {"psutil": fake_psutil}):
+            first = self.app_profiles.get_app_profile("app-1")
+            second = self.app_profiles.get_app_profile("app-2")
+            assert first is not None and second is not None
+            self.assertEqual(
+                self.app_profiles._app_profile_pids(first, exe), [100, 400]
+            )
+            self.assertEqual(
+                self.app_profiles._app_profile_pids(second, exe), [200, 500]
+            )
+            protected = self.app_profiles.protected_app_profile_processes(exe)
+            self.assertTrue({100, 200, 400, 500}.issubset(protected))
+
+    def test_dashboard_api_exposes_generic_app_profiles_and_routes(self) -> None:
+        api = deck_dashboard_win.DeckDashboardAPI()
+        browser = self._make_exe("Browser.exe")
+        with mock.patch.object(deck_core_win, "port_open", return_value=True), \
+             mock.patch.object(deck_core_win, "_is_chromium", return_value=True):
+            initial = api.app_profiles()
+            self.assertTrue(initial["ok"])
+            self.assertIn("routes", initial)
+            self.assertIn("apps", initial)
+            self.assertIn("legacy_opencode", initial)
+            added = api.add_app_profile(str(browser), "Browser 2", "xray", "")
+            self.assertTrue(added["ok"], added.get("message"))
+            self.assertEqual(len(added["profiles"]), 1)
+            profile = added["profiles"][0]
+            self.assertEqual(profile["app_path"], str(browser))
+            self.assertEqual(profile["route"], "xray")
+            self.assertEqual(profile["route_label"], "Xray :40081")
+            updated = api.update_app_profile(profile["id"], "Browser Tor", "tor", "")
+            self.assertTrue(updated["ok"], updated.get("message"))
+            self.assertEqual(updated["profiles"][0]["route"], "tor")
+            removed = api.remove_app_profile(profile["id"])
+            self.assertTrue(removed["ok"], removed.get("message"))
+            self.assertEqual(removed["profiles"], [])
 
 
 if __name__ == "__main__":

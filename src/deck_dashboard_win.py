@@ -597,6 +597,86 @@ class DeckDashboardAPI:
             "profiles": deck_core.list_opencode_profiles_status(),
         }
 
+    def _app_profile_result(self, ok: bool, message: str) -> dict:
+        payload = self.app_profiles()
+        payload["ok"] = bool(ok)
+        payload["message"] = message
+        return payload
+
+    def app_profiles(self) -> dict:
+        import deck_app_profiles_win as app_profiles
+        import deck_core_win as deck_core
+
+        def safe(default, fn):
+            try:
+                return fn()
+            except Exception:
+                return default
+
+        return {
+            "ok": True,
+            "message": "",
+            "profiles": safe([], app_profiles.list_app_profiles_status),
+            "legacy_opencode": safe([], deck_core.list_opencode_profiles_status),
+            "routes": safe([], app_profiles.app_route_catalog),
+            "apps": safe([], deck_core.list_installed_apps),
+            "main_port": safe(
+                deck_core.DECK_PROXY_PORT,
+                lambda: int(
+                    deck_core.load_config().get("proxy_port", deck_core.DECK_PROXY_PORT)
+                ),
+            ),
+        }
+
+    def add_app_profile(
+        self,
+        app_path: str = "",
+        name: str = "",
+        route: str = "primary",
+        proxy: str = "",
+    ) -> dict:
+        import deck_app_profiles_win as app_profiles
+        ok, msg, _profiles = app_profiles.add_app_profile(
+            app_path=app_path, name=name, route=route or "primary", proxy=proxy
+        )
+        return self._app_profile_result(ok, msg)
+
+    def update_app_profile(
+        self,
+        profile_id: str,
+        name: str = "",
+        route: str = "",
+        proxy: str = "",
+    ) -> dict:
+        import deck_app_profiles_win as app_profiles
+        ok, msg, _profiles = app_profiles.update_app_profile(
+            profile_id,
+            name=name if name else None,
+            route=route or None,
+            proxy=proxy,
+        )
+        return self._app_profile_result(ok, msg)
+
+    def remove_app_profile(self, profile_id: str) -> dict:
+        import deck_app_profiles_win as app_profiles
+        ok, msg, _profiles = app_profiles.remove_app_profile(profile_id)
+        return self._app_profile_result(ok, msg)
+
+    def launch_app_profile(self, profile_id: str, relaunch: bool = False) -> dict:
+        import deck_app_profiles_win as app_profiles
+        ok, msg = app_profiles.launch_app_profile(profile_id, relaunch=bool(relaunch))
+        return self._app_profile_result(ok, msg)
+
+    def relaunch_app_profile(self, profile_id: str) -> dict:
+        import deck_app_profiles_win as app_profiles
+        ok, msg = app_profiles.relaunch_app_profile(profile_id)
+        return self._app_profile_result(ok, msg)
+
+    def stop_app_profile(self, profile_id: str) -> dict:
+        import deck_app_profiles_win as app_profiles
+        ok, msg = app_profiles.stop_app_profile(profile_id)
+        return self._app_profile_result(ok, msg)
+
     def connect_opencode(self) -> dict:
         """Restart OpenCode with the selected TunnelDeck route."""
         import deck_core_win as deck_core

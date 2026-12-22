@@ -2,6 +2,46 @@
 
 Newest first. Version numbers match the badge in the README.
 
+## 6.0.3
+
+Generic multi-instance routing for any Windows app, with routes picked directly
+from TunnelDeck's tunnel options.
+
+### Added
+
+- **App Instances (Different Proxy Tunnels).** The App Launcher panel now runs
+  two instances of any installed Windows `.exe` at once, not only OpenCode. Add
+  an instance by choosing the app, optional name, and a tunnel route from the
+  same options as Tunnels & Proxy: Primary TunnelDeck, WARP user-space
+  (`:40080`), Xray (`:40081`), sing-box (`:40082`), Tor (`:9050`), I2P (`:4444`),
+  SSH `-D`, or a custom `socks5://`/`http://` URL. Built-in options resolve the
+  live engine URL and show whether the engine is currently online.
+- **Dedicated fixed-route listeners.** Every non-primary route gets a Keeper
+  listener from `42200+` pinned to that route, so instances never advance the
+  shared proxy pool or fall back to a direct connection. Keeper reconciliation
+  starts, swaps and stops these listeners as profiles change, and publishes a
+  route fingerprint so the dashboard can show a pending switch.
+- **Per-app isolation.** Chromium/Electron apps launch with `--user-data-dir`
+  under `tunneldeck\app_profiles\<id>`, `--proxy-server` and a
+  `--tunneldeck-profile` marker. OpenCode additionally gets isolated
+  `APPDATA`/XDG folders and its own `service.json` and background-service port
+  from `43300+`. Other Win32 apps receive isolated `APPDATA`/`LOCALAPPDATA`/XDG
+  environment variables and an environment marker; the UI notes that apps with
+  a single-instance lock may still reject a second window.
+- **Legacy OpenCode instances kept.** Existing `opencode_profiles`, its `42100+`
+  listeners, `43100+` service ports and all legacy OpenCode APIs and config stay
+  compatible. The unified panel shows legacy rows next to generic app profiles.
+- **Process ownership and protection.** Launch/Stop/Relaunch on the normal App
+  Launcher skips isolated profile process trees, and stop/relaunch on one
+  instance never terminates a sibling instance of the same app.
+
+### Fixed
+
+- The dashboard `app_profiles()` API degrades gracefully when installed-app
+  enumeration or a component fails instead of losing the whole panel.
+- The focused-input refresh guard no longer blocks refresh after actions in
+  instance rows.
+
 ## 6.0.2
 
 Windows keeper stability, and macOS OpenCode routing parity.

@@ -2027,6 +2027,25 @@ def _matching_app_processes(exe: Path) -> list[Any]:
                 matched.append(proc)
         except Exception:
             continue
+    # Generic App Launcher actions target the normal launch only and must
+    # leave isolated per-app profile instances running.
+    try:
+        import deck_app_profiles_win as app_profiles
+
+        protected = app_profiles.protected_app_profile_processes(str(exe))
+    except Exception:
+        protected = set()
+    if protected:
+        kept: list[Any] = []
+        for proc in matched:
+            try:
+                pid = int(proc.info.get("pid") or getattr(proc, "pid", 0) or 0)
+            except Exception:
+                pid = 0
+            if pid in protected:
+                continue
+            kept.append(proc)
+        matched = kept
     return matched
 
 
@@ -2145,12 +2164,34 @@ def list_running_apps_and_proxy_stats() -> dict[str, Any]:
 
     cfg = load_config()
     port = int(cfg.get("proxy_port", DECK_PROXY_PORT))
+    proxy_url = f"http://127.0.0.1:{port}"
     profile_map = {p["id"]: p for p in get_opencode_profiles()}
+    try:
+        import deck_app_profiles_win as app_profiles
+
+        app_profile_map = {p["id"]: p for p in app_profiles.get_app_profiles()}
+    except Exception:
+        app_profiles = None
+        app_profile_map = {}
+    app_profile_paths: dict[str, str] = {}
+    for app_profile in app_profile_map.values():
+        try:
+            app_key = str(Path(app_profile.get("app_path") or "").resolve()).lower()
+        except OSError:
+            app_key = str(app_profile.get("app_path") or "").lower()
+        if app_key:
+            app_profile_paths[app_key] = str(app_profile["id"])
     profile_ports = {
         int(p["port"])
         for p in profile_map.values()
         if str(p.get("proxy") or "").strip() and int(p.get("port") or 0)
     }
+    profile_ports.update(
+        int(p["port"])
+        for p in app_profile_map.values()
+        if str(p.get("route") or "primary") != "primary"
+        and int(p.get("port") or 0)
+    )
     watched_ports = {port, RELAY_PORT, *profile_ports}
     assigned_raw = [dict(x) for x in (cfg.get("assigned_apps") or []) if isinstance(x, dict) and x.get("path")]
     assigned_by_path = {str(x["path"]).lower(): x for x in assigned_raw}
@@ -2191,16 +2232,44 @@ def list_running_apps_and_proxy_stats() -> dict[str, Any]:
             if not (is_opencode or is_known or is_proxied or in_programs):
                 continue
 
-            marker = _opencode_profile_marker(cmdline) if is_opencode else ""
+            marker = _opencode_profile_marker(cmdline)
+            if not marker and app_profile_paths:
+                try:
+                    exe_key = str(Path(exe).resolve()).lower()
+                except OSError:
+                    exe_key = exe.lower()
+                if exe_key in app_profile_paths:
+                    try:
+                        env_marker = str(
+                            proc.environ().get("TUNNELDECK_APP_PROFILE") or ""
+                        ).strip().lower()
+                    except Exception:
+                        env_marker = ""
+                    if env_marker in app_profile_map:
+                        marker = env_marker
             profile = profile_map.get(marker) if marker else None
+            app_profile = app_profile_map.get(marker) if marker else None
+            if app_profile is not None:
+                try:
+                    same_app = str(Path(exe).resolve()).lower() == str(
+                        Path(app_profile.get("app_path") or "").resolve()
+                    ).lower()
+                except OSError:
+                    same_app = exe.lower() == str(app_profile.get("app_path") or "").lower()
+                if not same_app:
+                    app_profile = None
             key = exe.lower()
             if profile is not None and _is_opencode_desktop_proc(pname, exe):
                 key = f"{exe.lower()}|ocprofile:{marker}"
+            elif app_profile is not None:
+                key = f"{exe.lower()}|appprofile:{marker}"
             grp = groups.get(key)
             if grp is None:
                 name = installed.get(exe.lower(), {}).get("name") or Path(pname or exe).stem
                 if profile is not None:
                     name = f"{profile['name']} (OpenCode)"
+                elif app_profile is not None:
+                    name = str(app_profile.get("name") or app_profile.get("app_name") or name)
                 is_cli = is_opencode and ("opencode-cli" in pname.lower() or not in_programs)
                 if is_cli and not pname.lower().endswith(".exe"):
                     name = f"{pname} (CLI)"
@@ -2209,6 +2278,7 @@ def list_running_apps_and_proxy_stats() -> dict[str, Any]:
                     "name": name,
                     "path": exe,
                     "profile_id": marker if profile is not None else "",
+                    "app_profile_id": marker if app_profile is not None else "",
                     "is_cli": bool(is_cli),
                     "chromium_flags": _is_chromium(exe),
                     "assigned": exe.lower() in assigned_by_path,

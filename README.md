@@ -1,6 +1,6 @@
 # TunnelDeck
 
-[![Version](https://img.shields.io/badge/version-6.0.2-6b8cff?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/version-6.0.3-6b8cff?style=flat-square)](#)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg?style=flat-square)](https://opensource.org/licenses/MIT)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078d4?style=flat-square)](#)
 [![Tests](https://github.com/wahyubudiprastowo/tunneldeck/actions/workflows/tests.yml/badge.svg)](https://github.com/wahyubudiprastowo/tunneldeck/actions/workflows/tests.yml)
@@ -20,11 +20,25 @@ ship it as your own work.
 
 | Platform | Installer | Notes |
 | --- | --- | --- |
-| Windows 10/11 x64 | [TunnelDeck-6.0.2-Setup.exe](https://github.com/wahyubudiprastowo/tunneldeck/releases/download/v6.0.2/TunnelDeck-6.0.2-Setup.exe) | Copies the app, creates Desktop/Start Menu shortcuts, registers the `TunnelDeck-Keeper` logon task and rewrites the `opencode` shims. Unsigned, so SmartScreen shows a prompt. |
-| macOS 12+ (Apple silicon) | [TunnelDeck-6.0.2.dmg](https://github.com/wahyubudiprastowo/tunneldeck/releases/download/v6.0.2/TunnelDeck-6.0.2.dmg) | Drag `TunnelDeck.app` to Applications. Ad-hoc signed but not notarized; right-click and choose **Open** the first time. |
+| Windows 10/11 x64 | [TunnelDeck-6.0.3-Setup.exe](https://github.com/wahyubudiprastowo/tunneldeck/releases/download/v6.0.3/TunnelDeck-6.0.3-Setup.exe) | Copies the app, creates Desktop/Start Menu shortcuts, registers the `TunnelDeck-Keeper` logon task and rewrites the `opencode` shims. Unsigned, so SmartScreen shows a prompt. |
+| macOS 12+ (Apple silicon) | [TunnelDeck-6.0.3.dmg](https://github.com/wahyubudiprastowo/tunneldeck/releases/download/v6.0.3/TunnelDeck-6.0.3.dmg) | Drag `TunnelDeck.app` to Applications. Ad-hoc signed but not notarized; right-click and choose **Open** the first time. |
 | Linux (systemd) | [install.sh](https://raw.githubusercontent.com/wahyubudiprastowo/tunneldeck/main/install.sh) | Terminal lane: Cloudflare WARP, systemd keeper/guard and an `opencode` shim. The desktop dashboard is Windows/macOS only for now. |
 
 All releases: [github.com/wahyubudiprastowo/tunneldeck/releases](https://github.com/wahyubudiprastowo/tunneldeck/releases).
+
+## What's new in 6.0.3
+
+- **App Instances for any Windows app** — run two instances of the same
+  installed app side by side, each through a different tunnel option picked
+  directly from the existing list (Primary TunnelDeck, WARP user-space, Xray,
+  sing-box, Tor, I2P, SSH `-D`, or a custom proxy URL). Every non-primary route
+  gets its own Keeper listener, and Chromium/Electron apps get an isolated
+  profile folder. OpenCode also gets its own background-service port and
+  `service.json`. Legacy OpenCode instances stay supported in the same panel.
+- **Live validation on Windows** — two Chrome instances and two OpenCode
+  instances ran at once through Xray and Tor with distinct egress IPs
+  (`104.28.245.128` vs a Tor exit confirmed by `check.torproject.org`), no
+  direct-IP leak, and the legacy OpenCode listener untouched.
 
 ## What's new in 6.0
 
@@ -59,8 +73,9 @@ All releases: [github.com/wahyubudiprastowo/tunneldeck/releases](https://github.
   registration and restart the active engine, on a configurable interval.
 - **OpenCode integration** — a PATH shim and a launch button route `opencode`
   through `:41990` while the proxy is listening. On Windows, App Launcher can
-  run multiple OpenCode Desktop instances at once, each with an isolated
-  profile and its own dedicated proxy route.
+  run multiple instances of any installed app at once (Chrome, OpenCode, or
+  another `.exe`), each with an isolated profile and its own dedicated proxy
+  route selected from the tunnel options.
 
 ## Tunnel modes
 
@@ -152,6 +167,7 @@ src/deck_tunnels.py       sing-box / Xray / Tor / WARP engines (macOS)
 src/deck_tunnels_win.py   the same engines on Windows
 src/deck_dashboard.py     macOS UI bridge (pywebview)
 src/deck_dashboard_win.py Windows UI bridge
+src/deck_app_profiles_win.py  generic per-app multi-instance profiles (Windows)
 src/deck_keeper*.py       background proxy + tunnel keeper
 src/deck_service*.py      LaunchAgent / Scheduled Task control
 src/ui/deck_dashboard*    dashboard UI (Windows copy is generated)
