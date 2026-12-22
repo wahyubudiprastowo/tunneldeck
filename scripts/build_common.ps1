@@ -10,7 +10,7 @@ function New-OucVersionFile {
         [string]$Description = "TunnelDeck",
         [string]$ProductName = "TunnelDeck",
         [string]$Company = "TunnelDeck",
-        [string]$Version = "6.0.1"
+        [string]$Version = "6.0.2"
     )
 
     $parts = @($Version.Split(".") | ForEach-Object { [int]$_ })

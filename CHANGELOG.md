@@ -16,6 +16,18 @@ Windows keeper stability, and macOS OpenCode routing parity.
   from XML with `ExecutionTimeLimit=PT0S`, restart on failure, battery-friendly
   settings and a five-minute repetition trigger; starting a stopped task
   re-registers it first. The installer uses the same settings.
+- **Fresh Windows install stopped before registering the keeper.** The
+  installer's `schtasks /End` for a task that does not exist yet wrote to
+  stderr, which `$ErrorActionPreference = 'Stop'` turned into a fatal
+  `NativeCommandError` before `Register-ScheduledTask` ran. The call is now
+  silenced through `cmd.exe` redirection. The installer owns shortcuts (the
+  helper skips its duplicates) and uninstall removes the installed files and
+  any per-user shortcuts left by older builds.
+- **Windows launch and Reconnect parity.** Launching OpenCode through TunnelDeck
+  now writes the proxy environment into `service.json` on every launch, not
+  only when migrating a legacy port. Reconnect OpenCode uses the desktop's
+  bundled `opencode-cli` to stop the background service before relaunching, so
+  the freshly spawned service inherits the proxy environment.
 - **macOS OpenCode routed through TunnelDeck.** `service.json` receives the
   `HTTP(S)_PROXY` / `ALL_PROXY` environment for the selected TunnelDeck proxy,
   and the dashboard gains Reconnect OpenCode, which stops the background CLI
@@ -25,6 +37,22 @@ Windows keeper stability, and macOS OpenCode routing parity.
   `provider.opencode` entry must keep the loopback relay alive; treating an
   unrelated modern provider as proof the relay was unused caused
   `ECONNREFUSED` on `127.0.0.1:41988`.
+- **Reconnect OpenCode lives in App Launcher.** The action moved out of
+  Tunnels & Proxy so tunnel controls stay separate from per-app launch and
+  routing controls.
+
+### Added
+
+- **Multiple OpenCode instances with different proxies on Windows.** The App
+  Launcher gains an **OpenCode Instances (Different Proxies)** panel. The
+  primary instance keeps the standard profile and main proxy; each added
+  instance gets an isolated profile folder (`APPDATA` + XDG config/data/state),
+  its own background-service port, and a dedicated fixed-route proxy listener
+  hosted by the Keeper (`42100+`). Launch/Relaunch/Stop affect only the chosen
+  instance, and two OpenCode Desktops can stay live at once through distinct
+  egress IPs without touching the shared proxy pool or leaking direct. Routes
+  can be any reachable `socks5://` or `http://` URL. Platforms without the
+  profile API hide the panel.
 
 ## 6.0.1
 

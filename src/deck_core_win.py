@@ -1012,7 +1012,23 @@ def sync_opencode_service_proxy(port: int | None = None) -> bool:
     return True
 
 
-def wire_opencode_service_proxy(port: int | None = None) -> tuple[bool, str]:
+def _opencode_service_file_for_env(env: dict[str, str] | None) -> Path:
+    """Resolve the per-profile service.json location for a launch environment."""
+    if env is not None:
+        for key, value in env.items():
+            if str(key).upper() == "XDG_CONFIG_HOME" and str(value).strip():
+                return Path(str(value)) / "opencode" / "service.json"
+    from ouc_common import SERVICE_FILE
+
+    return Path(SERVICE_FILE)
+
+
+def wire_opencode_service_proxy(
+    port: int | None = None,
+    env: dict[str, str] | None = None,
+    service_file: Path | None = None,
+    service_port: int | None = None,
+) -> tuple[bool, str]:
     """Point OpenCode's persistent background service at the current proxy.
 
     The desktop process can be relaunched with Chromium's ``--proxy-server``,
@@ -1020,32 +1036,927 @@ def wire_opencode_service_proxy(port: int | None = None) -> tuple[bool, str]:
     its old direct or legacy-proxy environment. Write the service environment
     explicitly before restarting that service. Other service settings,
     credentials, and unrelated environment variables are preserved.
-    """
-    from ouc_common import SERVICE_FILE
 
+    Isolated OpenCode profiles pass their own environment so service.json is
+    written to that profile's XDG config tree instead of the shared user file.
+    """
     target_port = int(port or load_config().get("proxy_port", DECK_PROXY_PORT))
     proxy_url = f"http://127.0.0.1:{target_port}"
+    path = Path(service_file) if service_file is not None else _opencode_service_file_for_env(env)
     try:
         data: dict[str, Any] = {}
-        if SERVICE_FILE.is_file():
-            raw = json.loads(SERVICE_FILE.read_text(encoding="utf-8"))
+        if path.is_file():
+            raw = json.loads(path.read_text(encoding="utf-8"))
             if not isinstance(raw, dict):
                 return False, "OpenCode service.json must contain a JSON object."
             data = raw
-        env = data.get("env")
-        if env is None:
-            env = {}
-        if not isinstance(env, dict):
+        env_data = data.get("env")
+        if env_data is None:
+            env_data = {}
+        if not isinstance(env_data, dict):
             return False, "OpenCode service.json has an invalid env object."
+        for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"):
+            env_data[key] = proxy_url
+        for key in ("NO_PROXY", "no_proxy"):
+            env_data[key] = "127.0.0.1,localhost,::1"
+        data["env"] = env_data
+        if service_port is not None:
+            data["port"] = int(service_port)
+        _atomic_write_text(path, json.dumps(data, indent=2))
+    except (OSError, ValueError, TypeError) as exc:
+        return False, f"Could not wire OpenCode service.json to {proxy_url}: {exc}"
+    if service_port is not None:
+        return True, f"OpenCode service wired to {proxy_url} (service port {int(service_port)})."
+    return True, f"OpenCode service wired to {proxy_url}."
+
+
+# --------------------------------------------------------------------------- OpenCode multi-instance profiles
+
+OPENCODE_PROFILE_PORT_BASE = 42100
+
+
+def _opencode_profiles_root() -> Path:
+    return DECK_DIR / "opencode_profiles"
+
+
+def _default_opencode_profile() -> dict[str, Any]:
+    return {
+        "id": "default",
+        "name": "OpenCode 1",
+        "proxy": "",
+        "port": OPENCODE_PROFILE_PORT_BASE,
+    }
+
+
+def _coerce_profile_port(value: Any) -> int | None:
+    try:
+        port = int(value)
+    except (TypeError, ValueError):
+        return None
+    if 1 <= port <= 65535:
+        return port
+    return None
+
+
+def _slug_profile_id(raw: Any, fallback: str) -> str:
+    text = re.sub(r"[^a-z0-9_-]+", "-", str(raw or "").strip().lower()).strip("-")
+    return text[:40] or fallback
+
+
+def get_opencode_profiles() -> list[dict[str, Any]]:
+    """Return configured OpenCode instances, always including the primary one.
+
+    The primary ``default`` profile uses the normal OpenCode profile folders.
+    Every additional profile gets a private APPDATA + XDG tree below
+    ``tunneldeck/opencode_profiles/<id>`` so two Desktop windows can stay open.
+    Each profile also reserves a local listener port used only when it has its
+    own upstream proxy route.
+    """
+    cfg = load_config()
+    raw = cfg.get("opencode_profiles")
+    items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    if isinstance(raw, list):
+        for idx, entry in enumerate(raw):
+            if not isinstance(entry, dict):
+                continue
+            fallback_id = "default" if idx == 0 else f"profile-{idx + 1}"
+            pid = _slug_profile_id(entry.get("id"), fallback_id)
+            if pid in seen:
+                continue
+            seen.add(pid)
+            name = str(entry.get("name") or "").strip()
+            if not name:
+                name = "OpenCode 1" if pid == "default" else f"OpenCode {len(items) + 1}"
+            items.append({
+                "id": pid,
+                "name": name[:60],
+                "proxy": str(entry.get("proxy") or "").strip(),
+                "port": _coerce_profile_port(entry.get("port")) or 0,
+            })
+    if "default" not in seen:
+        items.insert(0, _default_opencode_profile())
+        seen.add("default")
+    # Keep the primary entry first; preserve the order of added instances.
+    items.sort(key=lambda item: 0 if item["id"] == "default" else 1)
+
+    main_port = int(cfg.get("proxy_port", DECK_PROXY_PORT))
+    used: set[int] = {main_port, 41988, DECK_PROXY_PORT}
+    for item in items:
+        port = int(item.get("port") or 0)
+        if port and port not in used:
+            used.add(port)
+        else:
+            item["port"] = 0
+    for item in items:
+        if int(item.get("port") or 0):
+            continue
+        cand = OPENCODE_PROFILE_PORT_BASE
+        while cand in used and cand <= 65535:
+            cand += 1
+        item["port"] = cand if cand <= 65535 else 0
+        if cand <= 65535:
+            used.add(cand)
+    return items
+
+
+def _save_opencode_profiles(profiles: list[dict[str, Any]]) -> None:
+    clean = [
+        {
+            "id": str(p["id"]),
+            "name": str(p.get("name") or p["id"]),
+            "proxy": str(p.get("proxy") or "").strip(),
+            "port": int(p["port"]),
+        }
+        for p in profiles
+    ]
+    save_config({"opencode_profiles": clean})
+
+
+def get_opencode_profile(profile_id: str) -> dict[str, Any] | None:
+    wanted = str(profile_id or "default").strip().lower() or "default"
+    for profile in get_opencode_profiles():
+        if profile["id"] == wanted:
+            return profile
+    return None
+
+
+def _validate_profile_proxy(raw_proxy: str) -> tuple[bool, list[str], str]:
+    raw = (raw_proxy or "").strip()
+    if not raw:
+        return True, [], ""
+    entries = [x for x in re.split(r"[,;\s\n\r]+", raw) if x]
+    if not entries:
+        return True, [], ""
+    for item in entries:
+        spec = proxy_chain._parse_proxy_entry(item)
+        if spec is None:
+            return (
+                False,
+                [],
+                f"Invalid proxy '{item}'. Use scheme://host:port, for example socks5://127.0.0.1:40081 or socks5://127.0.0.1:9050.",
+            )
+    return True, entries, ""
+
+
+def opencode_profile_egress(profile: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+    """Return (fixed egress config, route label) for a profile.
+
+    An empty proxy means "use the main TunnelDeck proxy" and returns
+    ``(None, "main")``. A non-empty value becomes a dedicated fixed-route
+    listener with its own upstream and pool index isolation.
+    """
+    raw = str(profile.get("proxy") or "").strip()
+    if not raw:
+        return None, "main"
+    ok, entries, err = _validate_profile_proxy(raw)
+    if not ok:
+        raise ValueError(err)
+    first = proxy_chain._parse_proxy_entry(entries[0])
+    assert first is not None
+    return (
+        {
+            "mode": "custom",
+            "warp_scope": "isolated",
+            "custom_proxy": raw,
+            "custom_type": str(first.get("type") or "socks5"),
+        },
+        raw,
+    )
+
+
+def opencode_profile_fingerprint(profile: dict[str, Any]) -> str:
+    try:
+        egress, _ = opencode_profile_egress(profile)
+    except Exception:
+        egress = {"invalid": True}
+    return json.dumps(
+        {
+            "id": profile.get("id"),
+            "port": int(profile.get("port") or 0),
+            "egress": egress,
+        },
+        sort_keys=True,
+    )
+
+
+def opencode_profile_is_isolated(profile: dict[str, Any]) -> bool:
+    return str(profile.get("id") or "default") != "default"
+
+
+def opencode_profile_dir(profile: dict[str, Any]) -> Path:
+    return _opencode_profiles_root() / str(profile["id"])
+
+
+def opencode_profile_service_file(
+    profile: dict[str, Any],
+    env: dict[str, str] | None = None,
+) -> Path:
+    if opencode_profile_is_isolated(profile):
+        root = opencode_profile_dir(profile)
+        return root / "config" / "opencode" / "service.json"
+    return _opencode_service_file_for_env(env if env is not None else None)
+
+
+def opencode_profile_service_port(profile: dict[str, Any]) -> int | None:
+    """Pick a stable managed-service port for an isolated OpenCode profile.
+
+    OpenCode's desktop starts its bundled ``opencode-cli serve --service`` on
+    a configured port (default 28894). If two profiles share that port, the
+    second instance cannot start its CLI service and loops on "port already in
+    use". Isolated profiles therefore get their own port written into their
+    private ``service.json``. The primary profile keeps the existing setting.
+    """
+    if not opencode_profile_is_isolated(profile):
+        return None
+    profiles = get_opencode_profiles()
+    idx = 0
+    for pos, item in enumerate(profiles):
+        if str(item.get("id")) == str(profile.get("id")):
+            idx = pos
+            break
+    cfg = load_config()
+    reserved = {
+        int(cfg.get("proxy_port", DECK_PROXY_PORT)),
+        DECK_PROXY_PORT,
+        41988,
+        28894,
+    }
+    for item in profiles:
+        reserved.add(int(item.get("port") or 0))
+    preferred = 43100 + max(1, idx)
+    # Reuse the port already written for this profile when it is still valid,
+    # unless another configured service or listener owns it.
+    path = opencode_profile_service_file(profile)
+    existing = 0
+    try:
+        if path.is_file():
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and raw.get("port") is not None:
+                existing = int(raw.get("port"))
+    except Exception:
+        existing = 0
+    other_ports: set[int] = set()
+    for item in profiles:
+        if str(item.get("id")) == str(profile.get("id")):
+            continue
+        other_service = opencode_profile_service_file(item)
+        try:
+            if other_service.is_file():
+                raw = json.loads(other_service.read_text(encoding="utf-8"))
+                if isinstance(raw, dict) and raw.get("port") is not None:
+                    other_ports.add(int(raw["port"]))
+        except Exception:
+            pass
+    if existing and 1 <= existing <= 65535 and existing not in reserved and existing not in other_ports:
+        return existing
+    candidate = preferred if preferred not in reserved and preferred not in other_ports else 43100
+    while candidate <= 65535 and (candidate in reserved or candidate in other_ports):
+        candidate += 1
+    if candidate > 65535:
+        return None
+    return candidate
+
+
+def opencode_profile_proxy_info(
+    profile: dict[str, Any],
+    cfg: dict[str, Any] | None = None,
+) -> tuple[str, int, str, bool]:
+    """Return (proxy URL, port, human route label, is_dedicated_listener)."""
+    config = cfg if cfg is not None else load_config()
+    main_port = int(config.get("proxy_port", DECK_PROXY_PORT))
+    raw = str(profile.get("proxy") or "").strip()
+    if not raw:
+        return (
+            f"http://127.0.0.1:{main_port}",
+            main_port,
+            f"Main TunnelDeck :{main_port}",
+            False,
+        )
+    port = int(profile.get("port") or 0)
+    return (
+        f"http://127.0.0.1:{port}",
+        port,
+        f"Custom :{port} -> {raw}",
+        True,
+    )
+
+
+def opencode_profile_env(
+    profile: dict[str, Any],
+    proxy_url: str | None = None,
+) -> dict[str, str]:
+    """Build a launch environment for one OpenCode instance.
+
+    Extra instances isolate ``APPDATA`` and the XDG config/data/state roots
+    under their profile directory. This is what lets a second OpenCode Desktop
+    stay alive next to the primary instance and keeps its service.json and
+    credentials separate.
+    """
+    env = os.environ.copy()
+    root = opencode_profile_dir(profile)
+    if opencode_profile_is_isolated(profile):
+        appdata = root / "appdata"
+        config = root / "config"
+        data = root / "data"
+        state = root / "state"
+        for folder in (appdata, config, data, state):
+            folder.mkdir(parents=True, exist_ok=True)
+        env["APPDATA"] = str(appdata)
+        env["XDG_CONFIG_HOME"] = str(config)
+        env["XDG_DATA_HOME"] = str(data)
+        env["XDG_STATE_HOME"] = str(state)
+    env["TUNNELDECK_OPENCODE_PROFILE"] = str(profile["id"])
+    if proxy_url:
         for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"):
             env[key] = proxy_url
         for key in ("NO_PROXY", "no_proxy"):
             env[key] = "127.0.0.1,localhost,::1"
-        data["env"] = env
-        _atomic_write_text(SERVICE_FILE, json.dumps(data, indent=2))
-    except (OSError, ValueError, TypeError) as exc:
-        return False, f"Could not wire OpenCode service.json to {proxy_url}: {exc}"
-    return True, f"OpenCode service wired to {proxy_url}."
+    return env
+
+
+def opencode_profile_instance_file(profile: dict[str, Any]) -> Path:
+    return opencode_profile_dir(profile) / "instance.json"
+
+
+def opencode_profile_proxy_state_file(profile: dict[str, Any]) -> Path:
+    return opencode_profile_dir(profile) / "proxy_state.json"
+
+
+def write_opencode_profile_proxy_state(
+    profile: dict[str, Any],
+    fingerprint: str,
+    port: int,
+    route: str,
+) -> None:
+    data = {
+        "pid": os.getpid(),
+        "port": int(port),
+        "route": route,
+        "fingerprint": fingerprint,
+        "updated": time.time(),
+    }
+    try:
+        _atomic_write_text(
+            opencode_profile_proxy_state_file(profile),
+            json.dumps(data, indent=2),
+        )
+    except OSError:
+        pass
+
+
+def read_opencode_profile_proxy_state(profile: dict[str, Any]) -> dict[str, Any]:
+    path = opencode_profile_proxy_state_file(profile)
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else {}
+    except Exception:
+        return {}
+
+
+def wait_opencode_profile_proxy(
+    profile: dict[str, Any],
+    timeout: float = 6.0,
+) -> tuple[bool, str]:
+    """Wait until the profile's selected local proxy listener is ready.
+
+    Dedicated listeners are hosted by the keeper. When a route was just changed
+    the keeper writes a new proxy_state.json after swapping the listener, so a
+    stale old route is never reported as ready for the new configuration.
+    """
+    cfg = load_config()
+    _proxy_url, port, _label, dedicated = opencode_profile_proxy_info(profile, cfg)
+    try:
+        opencode_profile_egress(profile)
+    except ValueError as exc:
+        return False, str(exc)
+    if not dedicated:
+        if port_open(port):
+            return True, ""
+        return (
+            False,
+            f"TunnelDeck proxy :{port} is offline. Start the Keeper and confirm "
+            "the selected tunnel is running before launching OpenCode.",
+        )
+    fingerprint = opencode_profile_fingerprint(profile)
+    deadline = time.monotonic() + max(0.1, float(timeout))
+    state = read_opencode_profile_proxy_state(profile)
+    while True:
+        latest = read_opencode_profile_proxy_state(profile)
+        if latest:
+            state = latest
+        route_matches = str(state.get("fingerprint") or "") == fingerprint
+        if route_matches and port_open(port):
+            return True, ""
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.25)
+    if port_open(port):
+        return (
+            False,
+            f"Profile proxy :{port} is still switching to the selected route. "
+            "Wait a moment and try again (or restart the Keeper).",
+        )
+    return (
+        False,
+        f"OpenCode profile proxy :{port} is offline. The Keeper hosts this "
+        "listener; start or restart the Keeper and try again.",
+    )
+
+
+def add_opencode_profile(name: str = "", proxy: str = "") -> tuple[bool, str, list[dict[str, Any]]]:
+    raw_proxy = (proxy or "").strip()
+    ok, _entries, err = _validate_profile_proxy(raw_proxy)
+    if not ok:
+        return False, err, get_opencode_profiles()
+    profiles = get_opencode_profiles()
+    label = (name or "").strip() or f"OpenCode {len(profiles) + 1}"
+    idx = 2
+    existing = {str(p["id"]) for p in profiles}
+    while f"profile-{idx}" in existing:
+        idx += 1
+    port = int(profiles[0]["port"]) if profiles else OPENCODE_PROFILE_PORT_BASE
+    used_ports = {int(p["port"]) for p in profiles}
+    main_port = int(load_config().get("proxy_port", DECK_PROXY_PORT))
+    used_ports.update({main_port, 41988, DECK_PROXY_PORT})
+    candidate = OPENCODE_PROFILE_PORT_BASE
+    while candidate in used_ports and candidate <= 65535:
+        candidate += 1
+    if candidate > 65535:
+        return False, "No free local port available for another OpenCode listener.", profiles
+    profile = {
+        "id": f"profile-{idx}",
+        "name": label[:60],
+        "proxy": raw_proxy,
+        "port": candidate,
+    }
+    profiles.append(profile)
+    _save_opencode_profiles(profiles)
+    route_note = (
+        f"with dedicated proxy listener :{candidate} -> {raw_proxy}"
+        if raw_proxy
+        else f"using the main TunnelDeck proxy :{main_port}"
+    )
+    return True, f"Added {profile['name']} ({route_note}).", get_opencode_profiles()
+
+
+def update_opencode_profile(
+    profile_id: str,
+    name: str | None = None,
+    proxy: str | None = None,
+) -> tuple[bool, str, list[dict[str, Any]]]:
+    profiles = get_opencode_profiles()
+    wanted = str(profile_id or "").strip().lower()
+    found = None
+    for p in profiles:
+        if p["id"] == wanted:
+            found = p
+            break
+    if found is None:
+        return False, f"OpenCode instance '{profile_id}' was not found.", profiles
+    changes: list[str] = []
+    if proxy is not None:
+        raw_proxy = proxy.strip()
+        ok, _entries, err = _validate_profile_proxy(raw_proxy)
+        if not ok:
+            return False, err, profiles
+        if raw_proxy != found["proxy"]:
+            found["proxy"] = raw_proxy
+            changes.append("route")
+    if name is not None and name.strip():
+        new_name = name.strip()[:60]
+        if new_name != found["name"]:
+            found["name"] = new_name
+            changes.append("name")
+    if not changes:
+        return True, f"{found['name']} unchanged.", profiles
+    _save_opencode_profiles(profiles)
+    return True, f"Updated {found['name']} ({', '.join(changes)}).", get_opencode_profiles()
+
+
+def remove_opencode_profile(profile_id: str) -> tuple[bool, str, list[dict[str, Any]]]:
+    wanted = str(profile_id or "").strip().lower()
+    if wanted == "default":
+        return False, "The primary OpenCode instance cannot be removed.", get_opencode_profiles()
+    profiles = get_opencode_profiles()
+    profile = next((p for p in profiles if p["id"] == wanted), None)
+    if profile is None:
+        return False, f"OpenCode instance '{profile_id}' was not found.", profiles
+    # Stop its service and window before removing the entry.
+    try:
+        stop_opencode_profile(wanted)
+    except Exception:
+        pass
+    remaining = [p for p in profiles if p["id"] != wanted]
+    _save_opencode_profiles(remaining)
+    return True, f"Removed {profile['name']} (profile files kept in {opencode_profile_dir(profile)}).", get_opencode_profiles()
+
+
+def _is_opencode_desktop_proc(pname: str, pexe: str) -> bool:
+    low_name = (pname or "").lower()
+    low_exe = (pexe or "").replace("\\", "/").lower()
+    base = low_exe.rsplit("/", 1)[-1]
+    if low_name in ("opencode-cli.exe", "opencode-pty.exe") or base in ("opencode-cli.exe", "opencode-pty.exe"):
+        return False
+    if low_name in ("opencode.exe", "opencode-desktop.exe") or base in ("opencode.exe", "opencode-desktop.exe"):
+        return "tunneldeck" not in low_exe
+    if not base.endswith(".exe") or "opencode-cli" in base or "opencode-pty" in base:
+        return False
+    # Only the executable name identifies OpenCode. A path such as
+    # ``...\opencode-unlimited\tor\tor.exe`` belongs to TunnelDeck's own
+    # bundled tools, not to OpenCode Desktop.
+    return "opencode" in base and "tunneldeck" not in low_exe
+
+
+def _opencode_profile_marker(cmdline: list[str] | tuple[str, ...]) -> str:
+    for token in cmdline or []:
+        text = str(token)
+        if text.startswith("--tunneldeck-profile="):
+            return text.split("=", 1)[1].strip().lower()
+    return ""
+
+
+def _opencode_profile_pids(
+    profile: dict[str, Any],
+    app_path: str | None = None,
+) -> list[int]:
+    """Return desktop processes owned by one OpenCode profile.
+
+    Each TunnelDeck launch carries ``--tunneldeck-profile=<id>`` so two windows
+    of the same executable can be distinguished. The primary profile also
+    adopts unmarked Desktop processes (the original user launch) while never
+    touching processes belonging to an isolated profile.
+    """
+    try:
+        import psutil
+    except Exception:
+        return []
+    target_id = str(profile.get("id") or "default")
+    target_exe = ""
+    if app_path:
+        try:
+            target_exe = str(Path(app_path).resolve()).lower()
+        except OSError:
+            target_exe = str(Path(app_path)).lower()
+    rows: list[dict[str, Any]] = []
+    for proc in psutil.process_iter(["pid", "name", "exe", "cmdline"]):
+        try:
+            info = proc.info or {}
+            pid = int(info.get("pid") or getattr(proc, "pid", 0) or 0)
+            pname = str(info.get("name") or "")
+            pexe = str(info.get("exe") or "")
+            cmd = list(info.get("cmdline") or [])
+        except Exception:
+            continue
+        if not pid or not _is_opencode_desktop_proc(pname, pexe):
+            continue
+        if target_exe and pexe:
+            try:
+                if str(Path(pexe).resolve()).lower() != target_exe:
+                    continue
+            except OSError:
+                if pexe.lower() != target_exe:
+                    continue
+        rows.append({
+            "pid": pid,
+            "marker": _opencode_profile_marker(cmd),
+        })
+    if not rows:
+        return []
+
+    def _children(root_pids: set[int]) -> set[int]:
+        found: set[int] = set()
+        for root in root_pids:
+            try:
+                for child in psutil.Process(root).children(recursive=True):
+                    found.add(int(child.pid))
+            except Exception:
+                continue
+        return found
+
+    known = {row["pid"] for row in rows}
+    other_ids = {
+        str(p.get("id"))
+        for p in get_opencode_profiles()
+        if str(p.get("id")) != target_id
+    }
+    # Protected roots: other profiles' markers plus their tracked launcher PID.
+    protected_roots: set[int] = {
+        row["pid"] for row in rows if row["marker"] in other_ids
+    }
+    for other in get_opencode_profiles():
+        if str(other.get("id")) == target_id:
+            continue
+        inst_file = opencode_profile_instance_file(other)
+        try:
+            inst = json.loads(inst_file.read_text(encoding="utf-8"))
+            pid = int(inst.get("pid") or 0)
+            if pid in known:
+                protected_roots.add(pid)
+        except Exception:
+            pass
+    protected = protected_roots | (set(known) & _children(protected_roots))
+
+    tracked_root = 0
+    try:
+        inst = json.loads(opencode_profile_instance_file(profile).read_text(encoding="utf-8"))
+        pid = int(inst.get("pid") or 0)
+        if pid in known:
+            tracked_root = pid
+    except Exception:
+        pass
+    tracked_tree = {tracked_root} & known
+    if tracked_root:
+        tracked_tree |= (set(known) & _children({tracked_root}))
+
+    matched: set[int] = set()
+    marker_roots: set[int] = set()
+    for row in rows:
+        pid = row["pid"]
+        marker = row["marker"]
+        if marker == target_id:
+            matched.add(pid)
+            marker_roots.add(pid)
+        elif pid in tracked_tree:
+            matched.add(pid)
+        elif marker:
+            # Belongs to another (possibly unknown) profile; leave it alone.
+            continue
+        elif target_id == "default" and pid not in protected:
+            matched.add(pid)
+    matched |= (set(known) & _children(marker_roots))
+    matched -= protected
+    return sorted(p for p in matched if p in known)
+
+
+def _stop_opencode_profile_service(
+    profile: dict[str, Any],
+    env: dict[str, str] | None = None,
+) -> str:
+    """Stop one profile's background OpenCode CLI service before relaunch/stop.
+
+    The service command reads the profile's own ``service.json``. Running
+    ``service stop`` with no file would fall back to the default port and could
+    kill the primary instance's service, so a profile that has never written
+    its service configuration is skipped.
+    """
+    from ouc_common import (
+        find_opencode_cli,
+        find_opencode_desktop_cli,
+        opencode_command,
+        run_hidden,
+    )
+
+    service_file = opencode_profile_service_file(profile, env)
+    if not service_file.is_file():
+        return ""
+    try:
+        cli_path = find_opencode_desktop_cli(env=env) or find_opencode_cli()
+    except TypeError:
+        cli_path = find_opencode_cli()
+    if not cli_path:
+        return " OpenCode CLI service was not found; desktop proxy will still be applied."
+    try:
+        result = run_hidden(
+            opencode_command(cli_path, ["service", "stop"]),
+            timeout=15.0,
+            env=env,
+        )
+    except Exception as exc:
+        return f" OpenCode service stop failed: {exc}"
+    if result.returncode == 0:
+        return " OpenCode background service stopped."
+    detail = (result.stderr or result.stdout or "").strip()
+    return " OpenCode service stop was not confirmed" + (f": {detail}" if detail else ".")
+
+
+def _opencode_profile_process_tree(pids: list[int]) -> list[int]:
+    """Return the given OpenCode desktop PIDs plus all their descendants."""
+    try:
+        import psutil
+    except Exception:
+        return list(pids)
+    all_pids: list[int] = []
+    seen: set[int] = set()
+    for pid in pids:
+        if pid in seen:
+            continue
+        seen.add(pid)
+        all_pids.append(pid)
+        try:
+            for child in psutil.Process(pid).children(recursive=True):
+                cpid = int(child.pid)
+                if cpid not in seen:
+                    seen.add(cpid)
+                    all_pids.append(cpid)
+        except Exception:
+            continue
+    return all_pids
+
+
+def _terminate_opencode_profile_processes(
+    profile: dict[str, Any],
+    app_path: str | None = None,
+) -> tuple[int, str]:
+    desktop_pids = _opencode_profile_pids(profile, app_path)
+    name = str(profile.get("name") or profile.get("id") or "OpenCode")
+    if not desktop_pids:
+        return 0, f"{name} is not currently running."
+    try:
+        import psutil
+    except Exception:
+        return 0, "psutil is unavailable; cannot stop the OpenCode process."
+    pids = _opencode_profile_process_tree(desktop_pids)
+    # Stop helpers first so they cannot spawn a replacement before the window
+    # process exits; then stop the desktop roots.
+    for pid in reversed(pids):
+        try:
+            psutil.Process(pid).terminate()
+        except Exception:
+            pass
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline and _opencode_profile_pids(profile, app_path):
+        time.sleep(0.2)
+    remaining_roots = _opencode_profile_pids(profile, app_path)
+    remaining = _opencode_profile_process_tree(remaining_roots) if remaining_roots else []
+    for pid in remaining:
+        try:
+            psutil.Process(pid).kill()
+        except Exception:
+            pass
+    if remaining:
+        time.sleep(0.3)
+    if _opencode_profile_pids(profile, app_path):
+        return len(desktop_pids), f"Stopped some processes of {name}, some are still exiting."
+    return len(desktop_pids), f"Stopped {name} ({len(pids)} process(es))."
+
+
+def launch_opencode_profile(profile_id: str = "default", relaunch: bool = False) -> tuple[bool, str]:
+    """Launch or relaunch one OpenCode instance through its selected route."""
+    profile = get_opencode_profile(profile_id)
+    if profile is None:
+        return False, f"OpenCode instance '{profile_id}' was not found."
+    from ouc_common import find_opencode_desktop
+
+    app_path = find_opencode_desktop()
+    if not app_path:
+        return (
+            False,
+            "OpenCode Desktop was not found. Install it or choose its OpenCode.exe in the App Launcher.",
+        )
+    cfg = load_config()
+    proxy_url, port, route_label, dedicated = opencode_profile_proxy_info(profile, cfg)
+    ready, wait_msg = wait_opencode_profile_proxy(profile, timeout=6.0 if dedicated else 0.0)
+    if not ready:
+        return False, wait_msg
+
+    existing = _opencode_profile_pids(profile, app_path)
+    if existing and not relaunch:
+        pid_note = ", ".join(str(p) for p in existing[:4])
+        return (
+            True,
+            f"{profile['name']} is already running (PID {pid_note}). "
+            f"Use Relaunch to apply {proxy_url}.",
+        )
+
+    env = opencode_profile_env(profile, proxy_url)
+    service_file = opencode_profile_service_file(profile, env)
+    # Stop the previous service before changing its configured port so
+    # `service stop` still reads the port that the running process published.
+    service_note = _stop_opencode_profile_service(profile, env)
+    stop_note = ""
+    if relaunch and existing:
+        _count, stop_note = _terminate_opencode_profile_processes(profile, app_path)
+    service_port = opencode_profile_service_port(profile)
+    wired, wire_msg = wire_opencode_service_proxy(
+        port,
+        env=env,
+        service_file=service_file,
+        service_port=service_port,
+    )
+    if not wired:
+        return False, wire_msg
+
+    args = [
+        f"--proxy-server={proxy_url}",
+        f"--tunneldeck-profile={profile['id']}",
+    ]
+    try:
+        proc = subprocess.Popen(
+            [str(Path(app_path)), *args],
+            cwd=str(Path(app_path).parent),
+            env=env,
+            creationflags=CREATE_NO_WINDOW,
+            close_fds=True,
+        )
+    except Exception as exc:
+        return False, str(exc)
+
+    pid = getattr(proc, "pid", None)
+    try:
+        _atomic_write_text(
+            opencode_profile_instance_file(profile),
+            json.dumps(
+                {
+                    "pid": pid if isinstance(pid, int) else 0,
+                    "exe": str(app_path),
+                    "proxy_url": proxy_url,
+                    "port": port,
+                    "started": time.time(),
+                },
+                indent=2,
+            ),
+        )
+    except Exception:
+        pass
+    isolated_note = (
+        f" Isolated profile: {opencode_profile_dir(profile)}."
+        if opencode_profile_is_isolated(profile)
+        else " Shared primary profile."
+    )
+    message = (
+        f"Launched {profile['name']} via {proxy_url} ({route_label})."
+        f"{isolated_note} {wire_msg}{service_note}"
+    )
+    if stop_note:
+        message += f" {stop_note}"
+    return True, " ".join(message.split())
+
+
+def relaunch_opencode_profile(profile_id: str = "default") -> tuple[bool, str]:
+    return launch_opencode_profile(profile_id, relaunch=True)
+
+
+def stop_opencode_profile(profile_id: str) -> tuple[bool, str]:
+    profile = get_opencode_profile(profile_id)
+    if profile is None:
+        return False, f"OpenCode instance '{profile_id}' was not found."
+    try:
+        _proxy_url, _port, _label, _dedicated = opencode_profile_proxy_info(profile)
+        env = opencode_profile_env(profile, _proxy_url)
+    except Exception:
+        env = opencode_profile_env(profile)
+    service_note = _stop_opencode_profile_service(profile, env)
+    try:
+        app_path = find_opencode_desktop_for_profile_stop()
+    except Exception:
+        app_path = None
+    _count, stop_note = _terminate_opencode_profile_processes(profile, app_path)
+    try:
+        opencode_profile_instance_file(profile).unlink(missing_ok=True)
+    except OSError:
+        pass
+    return True, f"{stop_note}{service_note}"
+
+
+def find_opencode_desktop_for_profile_stop() -> str | None:
+    from ouc_common import find_opencode_desktop
+
+    return find_opencode_desktop()
+
+
+def list_opencode_profiles_status() -> list[dict[str, Any]]:
+    cfg = load_config()
+    profiles = get_opencode_profiles()
+    status: list[dict[str, Any]] = []
+    for profile in profiles:
+        proxy_url, port, route_label, dedicated = opencode_profile_proxy_info(profile, cfg)
+        error = ""
+        try:
+            opencode_profile_egress(profile)
+        except ValueError as exc:
+            error = str(exc)
+            route_label = f"Invalid route: {exc}"
+        listener_up = False if error else port_open(port)
+        fingerprint = opencode_profile_fingerprint(profile)
+        state = read_opencode_profile_proxy_state(profile) if dedicated else {}
+        pending = bool(
+            dedicated
+            and state
+            and str(state.get("fingerprint") or "") != fingerprint
+        )
+        pids = _opencode_profile_pids(profile)
+        isolated = opencode_profile_is_isolated(profile)
+        status.append({
+            "id": profile["id"],
+            "name": profile["name"],
+            "proxy": profile["proxy"],
+            "port": port,
+            "proxy_url": proxy_url,
+            "route_label": route_label,
+            "route_mode": "dedicated" if dedicated else "main",
+            "dedicated": dedicated,
+            "listener_up": listener_up,
+            "listener_pending": pending,
+            "error": error,
+            "isolated": isolated,
+            "profile_dir": str(opencode_profile_dir(profile)) if isolated else "",
+            "service_file": str(opencode_profile_service_file(profile)),
+            "running": bool(pids),
+            "pids": pids,
+            "primary": profile["id"] == "default",
+        })
+    return status
 
 
 def launch_app_through_proxy(app_path: str, proxy_port: int | None = None, extra_args: str = "") -> tuple[bool, str]:
@@ -1056,8 +1967,14 @@ def launch_app_through_proxy(app_path: str, proxy_port: int | None = None, extra
 
     port = int(proxy_port or load_config().get("proxy_port", DECK_PROXY_PORT))
     proxy_url = f"http://127.0.0.1:{port}"
-    sync_opencode_service_proxy(port)
     known = _installed_map().get(str(exe).lower(), {})
+    if "opencode" in f"{known.get('name', '')} {exe}".lower():
+        # OpenCode's model traffic runs in a separate background service that
+        # only reads proxy settings from service.json, so every launch (not
+        # just Reconnect) has to carry the proxy environment there.
+        wire_opencode_service_proxy(port)
+    else:
+        sync_opencode_service_proxy(port)
     args = _split_args(str(known.get("args") or "")) + _split_args(extra_args)
     is_chromium = _is_chromium(str(exe))
     if is_chromium:
@@ -1085,6 +2002,23 @@ def _matching_app_processes(exe: Path) -> list[Any]:
     import psutil
 
     target = str(exe.resolve()).lower()
+    # OpenCode is managed as per-profile instances. The generic app actions
+    # (Reconnect OpenCode, Relaunch via Proxy, Stop) belong to the primary
+    # instance only and must leave isolated profiles untouched.
+    if _is_opencode_desktop_proc(exe.name, str(exe)):
+        default = get_opencode_profile("default") or _default_opencode_profile()
+        wanted = set(_opencode_profile_pids(default, str(exe)))
+        if not wanted:
+            return []
+        matched_default: list[Any] = []
+        for pid in sorted(wanted):
+            try:
+                proc = psutil.Process(pid)
+                if proc is not None:
+                    matched_default.append(proc)
+            except Exception:
+                continue
+        return matched_default
     matched: list[Any] = []
     for proc in psutil.process_iter(["pid", "exe"]):
         try:
@@ -1211,7 +2145,13 @@ def list_running_apps_and_proxy_stats() -> dict[str, Any]:
 
     cfg = load_config()
     port = int(cfg.get("proxy_port", DECK_PROXY_PORT))
-    proxy_url = f"http://127.0.0.1:{port}"
+    profile_map = {p["id"]: p for p in get_opencode_profiles()}
+    profile_ports = {
+        int(p["port"])
+        for p in profile_map.values()
+        if str(p.get("proxy") or "").strip() and int(p.get("port") or 0)
+    }
+    watched_ports = {port, RELAY_PORT, *profile_ports}
     assigned_raw = [dict(x) for x in (cfg.get("assigned_apps") or []) if isinstance(x, dict) and x.get("path")]
     assigned_by_path = {str(x["path"]).lower(): x for x in assigned_raw}
     installed = _installed_map()
@@ -1236,18 +2176,31 @@ def list_running_apps_and_proxy_stats() -> dict[str, Any]:
                 continue
             if "tunneldeck" in pname.lower():
                 continue
-            cmd_joined = " ".join(info.get("cmdline") or [])
+            cmdline = list(info.get("cmdline") or [])
+            cmd_joined = " ".join(cmdline)
             is_opencode = "opencode" in pname.lower()
             is_known = exe.lower() in installed
-            is_proxied = f"--proxy-server={proxy_url}" in cmd_joined or f"--proxy-server=127.0.0.1:{port}" in cmd_joined
+            proxy_match = re.search(
+                r"--proxy-server=(?:https?://)?(?:127\.0\.0\.1|localhost):(\d+)",
+                cmd_joined,
+                re.IGNORECASE,
+            )
+            cmd_proxy_port = int(proxy_match.group(1)) if proxy_match else 0
+            is_proxied = bool(cmd_proxy_port) or f"--proxy-server={proxy_url}" in cmd_joined
             in_programs = exe.lower().startswith(local_programs) and exe.lower().endswith(".exe")
             if not (is_opencode or is_known or is_proxied or in_programs):
                 continue
 
+            marker = _opencode_profile_marker(cmdline) if is_opencode else ""
+            profile = profile_map.get(marker) if marker else None
             key = exe.lower()
+            if profile is not None and _is_opencode_desktop_proc(pname, exe):
+                key = f"{exe.lower()}|ocprofile:{marker}"
             grp = groups.get(key)
             if grp is None:
-                name = installed.get(key, {}).get("name") or Path(pname or exe).stem
+                name = installed.get(exe.lower(), {}).get("name") or Path(pname or exe).stem
+                if profile is not None:
+                    name = f"{profile['name']} (OpenCode)"
                 is_cli = is_opencode and ("opencode-cli" in pname.lower() or not in_programs)
                 if is_cli and not pname.lower().endswith(".exe"):
                     name = f"{pname} (CLI)"
@@ -1255,9 +2208,10 @@ def list_running_apps_and_proxy_stats() -> dict[str, Any]:
                     "key": key,
                     "name": name,
                     "path": exe,
+                    "profile_id": marker if profile is not None else "",
                     "is_cli": bool(is_cli),
                     "chromium_flags": _is_chromium(exe),
-                    "assigned": key in assigned_by_path,
+                    "assigned": exe.lower() in assigned_by_path,
                     "pids": [],
                     "cpu_percent": 0.0,
                     "memory_mb": 0.0,
@@ -1279,7 +2233,7 @@ def list_running_apps_and_proxy_stats() -> dict[str, Any]:
 
             if is_proxied:
                 grp["proxied"] = True
-                grp["proxy_source"] = f"Proxy :{port} (--proxy-server)"
+                grp["proxy_source"] = f"Proxy :{cmd_proxy_port or port} (--proxy-server)"
             elif not grp["proxied"]:
                 try:
                     penv = proc.environ()
@@ -1287,9 +2241,10 @@ def list_running_apps_and_proxy_stats() -> dict[str, Any]:
                     penv = {}
                 p_http = str(penv.get("HTTP_PROXY") or penv.get("http_proxy") or "")
                 p_https = str(penv.get("HTTPS_PROXY") or penv.get("https_proxy") or "")
-                if f"127.0.0.1:{port}" in p_http or f"127.0.0.1:{port}" in p_https:
+                env_match = re.search(r"127\.0\.0\.1:(\d+)", p_http + " " + p_https)
+                if env_match:
                     grp["proxied"] = True
-                    grp["proxy_source"] = f"Proxy :{port} (env)"
+                    grp["proxy_source"] = f"Proxy :{env_match.group(1)} (env)"
 
             try:
                 conns = proc.net_connections(kind="inet")
@@ -1297,8 +2252,8 @@ def list_running_apps_and_proxy_stats() -> dict[str, Any]:
                 for c in conns:
                     raddr = getattr(c, "raddr", None)
                     laddr = getattr(c, "laddr", None)
-                    if (raddr and getattr(raddr, "port", None) in (port, RELAY_PORT)) or (
-                        laddr and getattr(laddr, "port", None) in (port, RELAY_PORT) and getattr(c, "status", "") == "ESTABLISHED"
+                    if (raddr and getattr(raddr, "port", None) in watched_ports) or (
+                        laddr and getattr(laddr, "port", None) in watched_ports and getattr(c, "status", "") == "ESTABLISHED"
                     ):
                         active_proxy_sockets += 1
             except Exception:
@@ -1322,7 +2277,9 @@ def list_running_apps_and_proxy_stats() -> dict[str, Any]:
 
     running_list.sort(key=lambda r: (not r["proxied"], not r["assigned"], -r["memory_mb"], r["name"].lower()))
 
-    running_by_path = {r["path"].lower(): r for r in running_list}
+    running_by_path: dict[str, dict[str, Any]] = {}
+    for r in running_list:
+        running_by_path.setdefault(r["path"].lower(), r)
     assigned_enriched: list[dict[str, Any]] = []
     for item in assigned_raw:
         apath = str(item["path"])

@@ -3,6 +3,7 @@
 param(
     [string]$Source = "",
     [switch]$NoLaunch,
+    [switch]$NoShortcuts,
     [switch]$KeepLegacyTasks,
     [switch]$InPlace
 )
@@ -63,20 +64,24 @@ if (-not $InPlace) {
 
 $exe = Join-Path $target 'TunnelDeck.exe'
 
-# Desktop + Start Menu shortcuts
-$shell = New-Object -ComObject WScript.Shell
-$links = @(
-    (Join-Path ([Environment]::GetFolderPath('Desktop')) 'TunnelDeck.lnk'),
-    (Join-Path ([Environment]::GetFolderPath('Programs')) 'TunnelDeck.lnk')
-)
-foreach ($lnk in $links) {
-    $s = $shell.CreateShortcut($lnk)
-    $s.TargetPath = $exe
-    $s.WorkingDirectory = $target
-    $s.Description = 'TunnelDeck - Tunnel & Per-App Proxy'
-    $s.IconLocation = "$exe,0"
-    $s.Save()
-    Write-Host "Shortcut: $lnk"
+# Desktop + Start Menu shortcuts. The Inno Setup installer owns the shortcuts
+# and cleans them on uninstall, so it passes -NoShortcuts; standalone runs
+# still create per-user shortcuts here.
+if (-not $NoShortcuts) {
+    $shell = New-Object -ComObject WScript.Shell
+    $links = @(
+        (Join-Path ([Environment]::GetFolderPath('Desktop')) 'TunnelDeck.lnk'),
+        (Join-Path ([Environment]::GetFolderPath('Programs')) 'TunnelDeck.lnk')
+    )
+    foreach ($lnk in $links) {
+        $s = $shell.CreateShortcut($lnk)
+        $s.TargetPath = $exe
+        $s.WorkingDirectory = $target
+        $s.Description = 'TunnelDeck - Tunnel & Per-App Proxy'
+        $s.IconLocation = "$exe,0"
+        $s.Save()
+        Write-Host "Shortcut: $lnk"
+    }
 }
 
 # Migrate OpenCode Desktop's service.json proxy from the legacy relay (41987)
@@ -178,7 +183,11 @@ Write-Host "PATH shims repaired: opencode.cmd, opencode-desktop.cmd"
 
 # Keeper runs from the same executable with --keeper.
 Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
-schtasks /End /TN $task 2>$null | Out-Null
+# On a fresh install the task does not exist yet. schtasks writes that failure
+# to stderr, and $ErrorActionPreference = 'Stop' would turn it into a fatal
+# NativeCommandError before the task below is ever registered. Hide both the
+# output and the exit code through cmd.exe.
+cmd.exe /c "schtasks /End /TN `"$task`" >nul 2>&1" | Out-Null
 Start-Sleep -Milliseconds 600
 $action = New-ScheduledTaskAction -Execute $exe -Argument '--keeper' -WorkingDirectory $target
 # The keeper must survive like launchd KeepAlive on macOS: no 72-hour

@@ -957,6 +957,44 @@ def sync_opencode_service_proxy(port: int | None = None) -> bool:
     return True
 
 
+def wire_opencode_service_proxy(port: int | None = None) -> tuple[bool, str]:
+    """Point OpenCode Desktop's background service at the current proxy.
+
+    ``launch_app_through_proxy`` passes ``--proxy-server`` to the Electron app,
+    but OpenCode 2.5 runs its model traffic in a separate long-lived
+    ``opencode-cli serve`` process that only reads proxy settings from
+    ``~/.config/opencode/service.json``. Leaving that file without proxy keys
+    keeps model calls direct no matter how the app was launched. Existing
+    credentials and unrelated keys are preserved.
+    """
+    import json as _json
+    from ouc_common import SERVICE_FILE
+
+    target_port = int(port or load_config().get("proxy_port", DECK_PROXY_PORT))
+    proxy_url = f"http://127.0.0.1:{target_port}"
+    try:
+        data: dict[str, Any] = {}
+        if SERVICE_FILE.is_file():
+            raw = _json.loads(SERVICE_FILE.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                return False, "OpenCode service.json must contain a JSON object."
+            data = raw
+        env = data.get("env")
+        if env is None:
+            env = {}
+        if not isinstance(env, dict):
+            return False, "OpenCode service.json has an invalid env object."
+        for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"):
+            env[key] = proxy_url
+        for key in ("NO_PROXY", "no_proxy"):
+            env[key] = "127.0.0.1,localhost,::1"
+        data["env"] = env
+        _atomic_write_text(SERVICE_FILE, _json.dumps(data, indent=2))
+    except (OSError, ValueError, TypeError) as exc:
+        return False, f"Could not wire OpenCode service.json to {proxy_url}: {exc}"
+    return True, f"OpenCode service wired to {proxy_url}."
+
+
 def launch_app_through_proxy(app_path: str, proxy_port: int | None = None, extra_args: str = "") -> tuple[bool, str]:
     """Launch a specific macOS .app with LaunchServices --env and Chromium proxy flags."""
     target = Path(app_path).expanduser()
@@ -967,7 +1005,13 @@ def launch_app_through_proxy(app_path: str, proxy_port: int | None = None, extra
 
     port = int(proxy_port or load_config().get("proxy_port", DECK_PROXY_PORT))
     proxy_url = f"http://127.0.0.1:{port}"
-    sync_opencode_service_proxy(port)
+    _name, _bid, is_electron = _bundle_info(target)
+    if "opencode" in f"{_name} {_bid} {target.name}".lower():
+        # OpenCode 2.5 runs model traffic in a separate service process, so the
+        # service file has to carry the proxy as well as the app flags.
+        wire_opencode_service_proxy(port)
+    else:
+        sync_opencode_service_proxy(port)
     env_pairs = [
         f"HTTP_PROXY={proxy_url}",
         f"HTTPS_PROXY={proxy_url}",
@@ -981,7 +1025,6 @@ def launch_app_through_proxy(app_path: str, proxy_port: int | None = None, extra
         k, v = pair.split("=", 1)
         env[k] = v
 
-    _name, _bid, is_electron = _bundle_info(target)
     cmd = ["/usr/bin/open"]
     for pair in env_pairs:
         cmd.extend(["--env", pair])

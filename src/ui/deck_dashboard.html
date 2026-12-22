@@ -439,6 +439,7 @@
             <button id="btnAppAssignLaunch" class="primary">Assign &amp; Launch</button>
             <button id="btnAppLaunch">Launch Once</button>
             <button id="btnAppRelaunch">Relaunch via Proxy</button>
+            <button id="btnConnectOpenCode" class="primary" title="Close and reopen OpenCode Desktop with the selected tunnel proxy">Reconnect OpenCode</button>
           </div>
           <div id="appNote" class="notice"></div>
         </div>
@@ -451,6 +452,33 @@
           <button id="btnCliLaunch" class="primary">Run in Terminal via Proxy</button>
           <div id="cliNote" class="notice"></div>
         </div>
+      </div>
+
+      <div class="panel hidden" id="ocProfilesPanel">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px">
+          <h2 style="margin:0">OpenCode Instances (Different Proxies)</h2>
+          <span class="sub" id="ocProfilesSub">Run more than one OpenCode desktop at once, each through its own exit</span>
+        </div>
+        <p class="sub" style="margin-top:0">Instance 1 uses the primary TunnelDeck proxy. Add another instance with its own proxy URL (for example <code>socks5://127.0.0.1:40082</code>) to run a second OpenCode desktop alongside it with a different exit IP. Each extra instance gets an isolated profile folder; the Keeper hosts its local listener.</p>
+        <div class="split">
+          <div>
+            <label for="ocProfileName">Instance Name</label>
+            <input id="ocProfileName" placeholder="OpenCode 2" spellcheck="false"/>
+          </div>
+          <div>
+            <label for="ocProfileProxy">Proxy URL (optional — empty uses primary proxy)</label>
+            <input id="ocProfileProxy" placeholder="socks5://127.0.0.1:40082" spellcheck="false"/>
+          </div>
+        </div>
+        <div class="actions">
+          <button id="btnOcProfileAdd" class="primary">Add OpenCode Instance</button>
+          <button id="btnOcProfileRefresh">Refresh Instances</button>
+        </div>
+        <table class="data-table" style="margin-top:12px">
+          <thead><tr><th>Instance</th><th>Route &amp; Listener</th><th>Status</th><th>Proxy URL (empty = primary)</th><th>Actions</th></tr></thead>
+          <tbody id="ocProfileRows"></tbody>
+        </table>
+        <div id="ocProfileNote" class="notice"></div>
       </div>
 
       <div class="panel">
@@ -623,7 +651,14 @@ async function refreshDeck(){
     const svc=s.service||{};
     put('svcState',svc.loaded?(svc.keeper_running?'Loaded & Running':'Loaded (starting…)'):'Stopped');
     put('svcPort','127.0.0.1:'+svc.proxy_port+(svc.proxy_listening?' (Listening)':' (Not listening)'));
-    put('svcRelay','127.0.0.1:'+svc.relay_port+' · '+(svc.relay_wired?'Wired':'Unwired')+(svc.relay_listening?' (Listening)':' (Offline)'));
+    const relayState=svc.relay_supported===false
+      ?'Not needed (OpenCode 2.5 uses the proxy)'
+      :(svc.relay_wired?'Wired':'Unwired')+(svc.relay_listening?' (Listening)':' (Offline)');
+    put('svcRelay','127.0.0.1:'+svc.relay_port+' · '+relayState);
+    const wireBtn=el('btnWireRelay');
+    if(wireBtn)wireBtn.title=svc.relay_supported===false
+      ?'This OpenCode build keeps its provider on the official endpoint; TunnelDeck carries its traffic through the proxy, so the loopback relay is not used.'
+      :'Point the client provider entry at the loopback relay.';
     put('tunMode',(s.mode||'warp').toUpperCase());
     const modeMap={warp:'btnModeWarp',tor:'btnModeTor',ssh:'btnModeSsh',custom:'btnModeCustom',warp_userspace:'btnModeWarpUs',xray:'btnModeXray',singbox:'btnModeSingbox',i2p:'btnModeI2p'};
     for(const [k,id] of Object.entries(modeMap)){const b=el(id);if(b)b.classList.toggle('is-active',(s.mode||'')===k)}
@@ -685,6 +720,7 @@ function mkBtn(label,fn,cls){const b=document.createElement('button');b.classNam
 
 async function loadApps(){
   if(!ready)return;
+  loadOcProfiles();
   try{
     const r=await withTimeout(window.pywebview.api.apps_overview(),12000);
     const sel=el('appSelect');
@@ -754,9 +790,15 @@ async function loadApps(){
         const td5=document.createElement('td');
         const wrap=document.createElement('div');wrap.className='actions';
         if(!p.is_cli){
-          if(!p.assigned)wrap.appendChild(mkBtn('Assign',()=>runAction(null,'appNote',()=>window.pywebview.api.assign_app(p.path,'',false),loadApps)));
-          wrap.appendChild(mkBtn('Relaunch Proxy',()=>runAction(null,'appNote',()=>window.pywebview.api.relaunch_app(p.path,''),loadApps),p.proxied?'':'primary'));
-          if(!String(p.path).endsWith('/TunnelDeck.app'))wrap.appendChild(mkBtn('Stop',()=>runAction(null,'appNote',()=>window.pywebview.api.stop_app(p.path),loadApps)));
+          const ocPid=String(p.profile_id||'');
+          if(ocPid&&ocPid!=='default'){
+            wrap.appendChild(mkBtn('Relaunch Proxy',()=>runAction(null,'appNote',()=>window.pywebview.api.relaunch_opencode_profile(ocPid),loadApps),p.proxied?'':'primary'));
+            wrap.appendChild(mkBtn('Stop',()=>runAction(null,'appNote',()=>window.pywebview.api.stop_opencode_profile(ocPid),loadApps)));
+          }else{
+            if(!p.assigned)wrap.appendChild(mkBtn('Assign',()=>runAction(null,'appNote',()=>window.pywebview.api.assign_app(p.path,'',false),loadApps)));
+            wrap.appendChild(mkBtn('Relaunch Proxy',()=>runAction(null,'appNote',()=>window.pywebview.api.relaunch_app(p.path,''),loadApps),p.proxied?'':'primary'));
+            if(!String(p.path).toLowerCase().endsWith('tunneldeck.exe'))wrap.appendChild(mkBtn('Stop',()=>runAction(null,'appNote',()=>window.pywebview.api.stop_app(p.path),loadApps)));
+          }
         }else{
           const note=document.createElement('span');note.className='sub';note.textContent='CLI process';wrap.appendChild(note);
         }
@@ -769,6 +811,49 @@ async function loadApps(){
       el('appNote').dataset.init='1';
     }
   }catch(e){put('appNote',String(e))}
+}
+
+async function loadOcProfiles(){
+  if(!ready)return;
+  const api=window.pywebview.api;
+  if(!api||typeof api.opencode_profiles!=='function'){
+    el('ocProfilesPanel').classList.add('hidden');return;
+  }
+  try{
+    if(el('ocProfileRows').contains(document.activeElement))return;
+    const r=await withTimeout(api.opencode_profiles(),8000);
+    if(!r||!r.ok)throw new Error((r&&r.message)||'Failed to load OpenCode instances');
+    el('ocProfilesPanel').classList.remove('hidden');
+    const tb=el('ocProfileRows');tb.textContent='';
+    for(const p of (r.profiles||[])){
+      const tr=document.createElement('tr');
+      const td1=document.createElement('td');td1.textContent=p.name+(p.primary?' · primary':' · isolated');
+      const td2=document.createElement('td');
+      td2.appendChild(mkPill(p.route_label||'',p.error?'warn':(p.listener_up?'ok':'warn')));
+      const sub=document.createElement('div');sub.className='sub mono';
+      sub.textContent='port '+p.port+(p.dedicated?(' · '+(p.listener_pending?'switching…':(p.listener_up?'listening':'offline'))):' · shared main listener');
+      td2.appendChild(sub);
+      if(p.error){const er=document.createElement('div');er.className='sub';er.textContent=p.error;td2.appendChild(er)}
+      const td3=document.createElement('td');
+      td3.appendChild(mkPill(p.running?('Running · PID '+p.pids.slice(0,3).join(', ')):'Stopped',p.running?'ok':''));
+      const td4=document.createElement('td');
+      const inp=document.createElement('input');inp.value=p.proxy||'';inp.placeholder='empty = primary proxy';inp.spellcheck=false;
+      const save=mkBtn('Save Route',()=>runAction(null,'ocProfileNote',()=>api.update_opencode_profile(p.id,p.name,inp.value),async()=>{await loadApps()}));
+      const wrap4=document.createElement('div');wrap4.className='actions';wrap4.append(inp,save);td4.appendChild(wrap4);
+      const td5=document.createElement('td');
+      const wrap=document.createElement('div');wrap.className='actions';
+      wrap.appendChild(mkBtn('Launch',()=>runAction(null,'ocProfileNote',()=>api.launch_opencode_profile(p.id,false),async()=>{await loadApps()}),'primary'));
+      wrap.appendChild(mkBtn('Relaunch',()=>runAction(null,'ocProfileNote',()=>api.relaunch_opencode_profile(p.id),async()=>{await loadApps()})));
+      if(p.running)wrap.appendChild(mkBtn('Stop',()=>runAction(null,'ocProfileNote',()=>api.stop_opencode_profile(p.id),async()=>{await loadApps()})));
+      if(!p.primary)wrap.appendChild(mkBtn('Remove',()=>runAction(null,'ocProfileNote',()=>api.remove_opencode_profile(p.id),async()=>{await loadApps()})));
+      td5.appendChild(wrap);
+      tr.append(td1,td2,td3,td4,td5);tb.appendChild(tr);
+    }
+    if(!el('ocProfileNote').dataset.init){
+      put('ocProfileNote','Instance 1 uses the primary TunnelDeck route. Add a second instance with a different proxy URL to run both at once.');
+      el('ocProfileNote').dataset.init='1';
+    }
+  }catch(e){put('ocProfileNote',String(e))}
 }
 
 async function loadLog(kind){
@@ -846,6 +931,18 @@ el('btnAppAssign').onclick=()=>runAction('btnAppAssign','appNote',()=>window.pyw
 el('btnAppAssignLaunch').onclick=()=>runAction('btnAppAssignLaunch','appNote',()=>window.pywebview.api.assign_app(el('appSelect').value,el('appArgs').value,true),loadApps);
 el('btnAppLaunch').onclick=()=>runAction('btnAppLaunch','appNote',()=>window.pywebview.api.launch_app(el('appSelect').value,el('appArgs').value),loadApps);
 el('btnAppRelaunch').onclick=()=>runAction('btnAppRelaunch','appNote',()=>window.pywebview.api.relaunch_app(el('appSelect').value,el('appArgs').value),loadApps);
+el('btnConnectOpenCode').onclick=()=>{
+  if(!confirm('TunnelDeck will close and reopen OpenCode Desktop so it picks up the currently selected tunnel proxy. Save any unsaved work first. Continue?')) return;
+  runAction('btnConnectOpenCode','appNote',()=>window.pywebview.api.connect_opencode(),()=>{refreshAll();loadApps()});
+};
+el('btnOcProfileRefresh').onclick=()=>loadOcProfiles();
+el('btnOcProfileAdd').onclick=()=>runAction('btnOcProfileAdd','ocProfileNote',async()=>{
+  const api=window.pywebview.api;
+  if(!api||typeof api.add_opencode_profile!=='function')return {ok:false,message:'OpenCode instance manager is available on Windows.'};
+  const r=await api.add_opencode_profile(el('ocProfileName').value,el('ocProfileProxy').value);
+  if(r&&r.ok){el('ocProfileName').value='';el('ocProfileProxy').value=''}
+  return r;
+},async()=>{await loadApps()});
 el('btnLaunchAll').onclick=()=>runAction('btnLaunchAll','assignedNote',()=>window.pywebview.api.launch_all_assigned(false),loadApps);
 el('btnRelaunchAll').onclick=()=>runAction('btnRelaunchAll','assignedNote',()=>window.pywebview.api.launch_all_assigned(true),loadApps);
 el('btnCliLaunch').onclick=()=>runAction('btnCliLaunch','cliNote',()=>window.pywebview.api.launch_cli(el('cliCmd').value,el('cliDir').value),loadApps);

@@ -176,11 +176,14 @@ def ensure_dirs() -> None:
 def run_hidden(
     args: list[str],
     timeout: float = 15.0,
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run a subprocess without spawning a visible console window on Windows."""
     kwargs: dict[str, object] = {}
     if sys.platform == "win32":
         kwargs["creationflags"] = CREATE_NO_WINDOW
+    if env is not None:
+        kwargs["env"] = env
     return subprocess.run(
         args,
         capture_output=True,
@@ -288,35 +291,75 @@ def find_opencode_cli() -> str | None:
     return None
 
 
-def find_opencode_desktop_cli() -> str | None:
+def find_opencode_desktop_cli(env: dict[str, str] | None = None) -> str | None:
     """Locate the CLI that manages OpenCode Desktop's background service.
 
     The desktop app ships its own ``opencode-cli`` under the per-user support
-    directory and runs it as ``opencode-cli serve --service``. A standalone
-    ``opencode`` on PATH belongs to a different installation, so restarting the
-    desktop service has to use the bundled binary.
+    directory and runs it as ``opencode-cli serve --service``. Newer builds use
+    ``rune-opencode.stable`` while older installs use ``ai.opencode.desktop``;
+    both are checked and the newest binary wins. A standalone ``opencode`` on
+    PATH belongs to a different installation, so restarting the desktop service
+    has to use the bundled binary.
+
+    ``env`` lets an isolated OpenCode profile resolve the CLI under its own
+    APPDATA directory before falling back to the machine-wide installation.
     """
+    names = ("opencode-cli.exe", "opencode-cli")
+    roots: list[Path] = []
     if sys.platform == "darwin":
-        cli_root = Path.home() / "Library" / "Application Support" / "ai.opencode.desktop" / "cli"
-        names = ("opencode-cli",)
+        app_support = Path.home() / "Library" / "Application Support"
+        roots.extend([
+            app_support / "ai.opencode.desktop" / "cli",
+            app_support / "rune-opencode.stable" / "cli",
+        ])
     else:
-        appdata = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
-        cli_root = appdata / "ai.opencode.desktop" / "cli"
-        names = ("opencode-cli.exe", "opencode-cli")
-    if not cli_root.is_dir():
-        return None
+        if env is not None:
+            env_map = {str(k).upper(): str(v) for k, v in env.items()}
+            appdata = Path(env_map.get("APPDATA") or os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+            for base in ("ai.opencode.desktop", "rune-opencode.stable"):
+                roots.append(appdata / base / "cli")
+        global_appdata = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+        for base in ("ai.opencode.desktop", "rune-opencode.stable"):
+            root = global_appdata / base / "cli"
+            if root not in roots:
+                roots.append(root)
+        roots.append(LOCAL_APPDATA / "Programs" / "ai.opencode.desktop")
+        roots.append(LOCAL_APPDATA / "Programs" / "OpenCode Rune")
+
     found: list[Path] = []
-    for name in names:
-        for p in cli_root.rglob(name):
-            try:
-                if p.is_file():
+    seen: set[str] = set()
+    for cli_root in roots:
+        if not cli_root.is_dir():
+            continue
+        for name in names:
+            for p in cli_root.rglob(name):
+                try:
+                    key = str(p.resolve()).lower()
+                    if key in seen or not p.is_file():
+                        continue
+                    seen.add(key)
                     found.append(p)
-            except OSError:
-                pass
+                except OSError:
+                    pass
     if not found:
         return None
-    # Several archived versions can coexist; the running service is the last one.
+    # Several archived versions can coexist; the newest build is the live one.
     return str(max(found, key=lambda p: p.stat().st_mtime))
+
+
+def _opencode_desktop_candidates() -> tuple[Path, ...]:
+    dirs = (
+        LOCAL_APPDATA / "Programs" / "ai.opencode.desktop",
+        LOCAL_APPDATA / "Programs" / "OpenCode Rune",
+        LOCAL_APPDATA / "Programs" / "OpenCode",
+        LOCAL_APPDATA / "OpenCode",
+        Path(r"C:\Program Files\OpenCode"),
+        Path(r"C:\Program Files\ai.opencode.desktop"),
+        Path(r"C:\Program Files (x86)\OpenCode"),
+        Path(r"C:\Program Files (x86)\ai.opencode.desktop"),
+    )
+    names = ("OpenCode.exe", "opencode-desktop.exe")
+    return tuple(d / name for d in dirs for name in names)
 
 
 def opencode_command(exe: str, args: list[str]) -> list[str]:
@@ -366,13 +409,15 @@ def find_opencode_desktop() -> str | None:
                     if cand.is_file() and os.access(cand, os.X_OK):
                         return str(cand)
         return None
+    desktop_names = ("opencode.exe", "opencode-desktop.exe")
     try:
         import psutil
         for p in psutil.process_iter(["name", "exe"]):
             try:
                 name = (p.info["name"] or "").lower()
                 exe = p.info["exe"] or ""
-                if name == "opencode.exe" and "ai.opencode.desktop" in exe.lower():
+                low = exe.lower()
+                if name in desktop_names and ("opencode" in low and "tunneldeck" not in low):
                     if Path(exe).is_file():
                         return str(exe)
             except Exception:
@@ -380,16 +425,7 @@ def find_opencode_desktop() -> str | None:
     except Exception:
         pass
 
-    candidates = (
-        LOCAL_APPDATA / "Programs" / "ai.opencode.desktop" / "OpenCode.exe",
-        LOCAL_APPDATA / "Programs" / "OpenCode" / "OpenCode.exe",
-        LOCAL_APPDATA / "OpenCode" / "OpenCode.exe",
-        Path(r"C:\Program Files\OpenCode\OpenCode.exe"),
-        Path(r"C:\Program Files\ai.opencode.desktop\OpenCode.exe"),
-        Path(r"C:\Program Files (x86)\OpenCode\OpenCode.exe"),
-        Path(r"C:\Program Files (x86)\ai.opencode.desktop\OpenCode.exe"),
-    )
-    for c in candidates:
+    for c in _opencode_desktop_candidates():
         if c.is_file():
             return str(c)
 
@@ -408,7 +444,8 @@ def find_opencode_desktop() -> str | None:
                     try:
                         sc = shell.CreateShortCut(str(lnk))
                         target_path = sc.Targetpath
-                        if target_path and Path(target_path).is_file() and target_path.lower().endswith("opencode.exe"):
+                        low = str(target_path or "").lower()
+                        if target_path and Path(target_path).is_file() and low.endswith(desktop_names):
                             return str(target_path)
                     except Exception:
                         pass
@@ -416,7 +453,6 @@ def find_opencode_desktop() -> str | None:
         pass
 
     return None
-
 
 _WARP_STATUS_CACHE: dict[str, tuple[float, tuple[bool, str, str]]] = {}
 _WARP_STATUS_LOCK = threading.Lock()

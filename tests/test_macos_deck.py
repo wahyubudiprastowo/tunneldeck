@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import plistlib
 import sys
 import tempfile
@@ -396,6 +397,102 @@ class DeckDashboardTorModeTests(unittest.TestCase):
             out = api.set_tunnel_mode("xray", "bad.json")
         self.assertFalse(out["ok"], out)
         m_stop.assert_not_called()
+
+
+@unittest.skipUnless(sys.platform == "darwin", "macOS desktop integration tests")
+class DeckOpenCodeConnectTests(unittest.TestCase):
+    def test_service_wiring_writes_proxy_env_and_keeps_credentials(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            service_file = Path(d) / "service.json"
+            service_file.write_text(
+                json.dumps({"password": "keep-this", "env": {"CUSTOM_FLAG": "keep-too"}}),
+                encoding="utf-8",
+            )
+            with mock.patch("ouc_common.SERVICE_FILE", service_file):
+                ok, msg = deck_core.wire_opencode_service_proxy(41991)
+
+            self.assertTrue(ok, msg)
+            data = json.loads(service_file.read_text(encoding="utf-8"))
+            self.assertEqual(data["password"], "keep-this")
+            self.assertEqual(data["env"]["CUSTOM_FLAG"], "keep-too")
+            for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "https_proxy"):
+                self.assertEqual(data["env"][key], "http://127.0.0.1:41991")
+            self.assertEqual(data["env"]["NO_PROXY"], "127.0.0.1,localhost,::1")
+
+    def test_service_wiring_creates_the_env_block_for_an_empty_file(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            service_file = Path(d) / "service.json"
+            with mock.patch("ouc_common.SERVICE_FILE", service_file):
+                ok, msg = deck_core.wire_opencode_service_proxy(41992)
+            self.assertTrue(ok, msg)
+            data = json.loads(service_file.read_text(encoding="utf-8"))
+            self.assertEqual(data["env"]["HTTPS_PROXY"], "http://127.0.0.1:41992")
+
+    def test_launching_opencode_wires_the_service_file(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            app = Path(d) / "OpenCode.app"
+            (app / "Contents" / "Resources").mkdir(parents=True)
+            (app / "Contents" / "Info.plist").write_bytes(plistlib.dumps({"CFBundleName": "OpenCode"}))
+            (app / "Contents" / "Resources" / "app.asar").write_bytes(b"asar")
+            with mock.patch("deck_core.wire_opencode_service_proxy", return_value=(True, "wired")) as wire, \
+                 mock.patch("deck_core.subprocess.run", return_value=SimpleNamespace(returncode=0, stdout="", stderr="")):
+                ok, msg = deck_core.launch_app_through_proxy(str(app), proxy_port=41990)
+            self.assertTrue(ok, msg)
+            wire.assert_called_once_with(41990)
+
+    def test_launching_another_app_does_not_rewrite_opencode_service(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            app = Path(d) / "Cursor.app"
+            (app / "Contents" / "Resources").mkdir(parents=True)
+            (app / "Contents" / "Info.plist").write_bytes(plistlib.dumps({"CFBundleName": "Cursor"}))
+            (app / "Contents" / "Resources" / "app.asar").write_bytes(b"asar")
+            with mock.patch("deck_core.wire_opencode_service_proxy") as wire, \
+                 mock.patch("deck_core.sync_opencode_service_proxy") as sync, \
+                 mock.patch("deck_core.subprocess.run", return_value=SimpleNamespace(returncode=0, stdout="", stderr="")):
+                ok, msg = deck_core.launch_app_through_proxy(str(app), proxy_port=41990)
+            self.assertTrue(ok, msg)
+            wire.assert_not_called()
+            sync.assert_called_once_with(41990)
+
+    def test_connect_opencode_wires_service_and_relaunches_the_bundle(self) -> None:
+        api = deck_dashboard.DeckDashboardAPI()
+        with mock.patch("ouc_common.find_opencode_desktop", return_value="/Applications/OpenCode.app/Contents/MacOS/OpenCode"), \
+             mock.patch("ouc_common.find_opencode_desktop_cli", return_value="/tmp/opencode-cli"), \
+             mock.patch("ouc_common.run_hidden", return_value=SimpleNamespace(returncode=0, stdout="", stderr="")) as run, \
+             mock.patch.object(deck_core, "load_config", return_value={"proxy_port": 41991}), \
+             mock.patch.object(deck_core, "port_open", return_value=True), \
+             mock.patch.object(deck_core, "wire_opencode_service_proxy", return_value=(True, "service wired")) as wire, \
+             mock.patch.object(deck_core, "relaunch_app_through_proxy", return_value=(True, "restarted")):
+            result = api.connect_opencode()
+
+        self.assertTrue(result["ok"], result)
+        wire.assert_called_once_with(41991)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0], ["/tmp/opencode-cli", "service", "stop"])
+        self.assertIn("service wired", result["message"])
+
+    def test_connect_opencode_keeps_the_proxy_listener_up_requirement(self) -> None:
+        api = deck_dashboard.DeckDashboardAPI()
+        with mock.patch("ouc_common.find_opencode_desktop", return_value="/Applications/OpenCode.app/Contents/MacOS/OpenCode"), \
+             mock.patch.object(deck_core, "load_config", return_value={"proxy_port": 41990}), \
+             mock.patch.object(deck_core, "port_open", return_value=False), \
+             mock.patch.object(deck_core, "wire_opencode_service_proxy") as wire, \
+             mock.patch.object(deck_core, "relaunch_app_through_proxy") as relaunch:
+            result = api.connect_opencode()
+
+        self.assertFalse(result["ok"])
+        self.assertIn("proxy :41990 is offline", result["message"])
+        wire.assert_not_called()
+        relaunch.assert_not_called()
+
+    def test_connect_opencode_reports_missing_desktop(self) -> None:
+        api = deck_dashboard.DeckDashboardAPI()
+        with mock.patch("ouc_common.find_opencode_desktop", return_value=None), \
+             mock.patch.object(deck_core, "relaunch_app_through_proxy") as relaunch:
+            result = api.connect_opencode()
+        self.assertFalse(result["ok"])
+        self.assertIn("was not found", result["message"])
+        relaunch.assert_not_called()
 
 
 

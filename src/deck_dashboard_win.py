@@ -528,12 +528,82 @@ class DeckDashboardAPI:
         ok, msg = deck_core.relaunch_app_through_proxy(app_path, extra_args=extra_args)
         return {"ok": ok, "message": msg}
 
+    def opencode_profiles(self) -> dict:
+        import deck_core_win as deck_core
+        try:
+            return {
+                "ok": True,
+                "profiles": deck_core.list_opencode_profiles_status(),
+                "main_port": int(deck_core.load_config().get("proxy_port", deck_core.DECK_PROXY_PORT)),
+            }
+        except Exception as exc:
+            return {"ok": False, "message": str(exc), "profiles": []}
+
+    def add_opencode_profile(self, name: str = "", proxy: str = "") -> dict:
+        import deck_core_win as deck_core
+        ok, msg, _profiles = deck_core.add_opencode_profile(name=name, proxy=proxy)
+        return {
+            "ok": ok,
+            "message": msg,
+            "profiles": deck_core.list_opencode_profiles_status(),
+        }
+
+    def update_opencode_profile(self, profile_id: str, name: str = "", proxy: str = "") -> dict:
+        import deck_core_win as deck_core
+        ok, msg, _profiles = deck_core.update_opencode_profile(
+            profile_id,
+            name=name if name else None,
+            proxy=proxy,
+        )
+        return {
+            "ok": ok,
+            "message": msg,
+            "profiles": deck_core.list_opencode_profiles_status(),
+        }
+
+    def remove_opencode_profile(self, profile_id: str) -> dict:
+        import deck_core_win as deck_core
+        ok, msg, _profiles = deck_core.remove_opencode_profile(profile_id)
+        return {
+            "ok": ok,
+            "message": msg,
+            "profiles": deck_core.list_opencode_profiles_status(),
+        }
+
+    def launch_opencode_profile(self, profile_id: str = "default", relaunch: bool = False) -> dict:
+        import deck_core_win as deck_core
+        ok, msg = deck_core.launch_opencode_profile(profile_id, relaunch=bool(relaunch))
+        return {
+            "ok": ok,
+            "message": msg,
+            "profiles": deck_core.list_opencode_profiles_status(),
+        }
+
+    def relaunch_opencode_profile(self, profile_id: str = "default") -> dict:
+        import deck_core_win as deck_core
+        ok, msg = deck_core.relaunch_opencode_profile(profile_id)
+        return {
+            "ok": ok,
+            "message": msg,
+            "profiles": deck_core.list_opencode_profiles_status(),
+        }
+
+    def stop_opencode_profile(self, profile_id: str = "default") -> dict:
+        import deck_core_win as deck_core
+        ok, msg = deck_core.stop_opencode_profile(profile_id)
+        return {
+            "ok": ok,
+            "message": msg,
+            "profiles": deck_core.list_opencode_profiles_status(),
+        }
+
     def connect_opencode(self) -> dict:
         """Restart OpenCode with the selected TunnelDeck route."""
         import deck_core_win as deck_core
         from ouc_common import (
             find_opencode_cli,
             find_opencode_desktop,
+            find_opencode_desktop_cli,
             opencode_command,
             run_hidden,
         )
@@ -558,23 +628,25 @@ class DeckDashboardAPI:
             return {"ok": False, "message": wire_msg}
 
         service_note = ""
-        cli_path = find_opencode_cli()
+        # Stop the old service before the app quits; relaunching through the
+        # proxy lets the desktop spawn a fresh service with service.json env.
+        cli_path = find_opencode_desktop_cli() or find_opencode_cli()
         if cli_path:
             try:
                 result = run_hidden(
-                    opencode_command(cli_path, ["service", "restart"]),
+                    opencode_command(cli_path, ["service", "stop"]),
                     timeout=15.0,
                 )
                 if result.returncode == 0:
-                    service_note = " OpenCode background service restarted."
+                    service_note = " OpenCode background service stopped."
                 else:
                     detail = (result.stderr or result.stdout or "").strip()
                     service_note = (
-                        " OpenCode service restart was not confirmed"
+                        " OpenCode service stop was not confirmed"
                         + (f": {detail}" if detail else ".")
                     )
             except Exception as exc:
-                service_note = f" OpenCode service restart failed: {exc}"
+                service_note = f" OpenCode service stop failed: {exc}"
         else:
             service_note = " OpenCode CLI service was not found; desktop proxy will still be applied."
 

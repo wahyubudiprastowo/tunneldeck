@@ -39,7 +39,7 @@ fi
 "$REPO_DIR/.venv/bin/python" "$REPO_DIR/build-macos-tunneldeck.py" --repo "$REPO_DIR" --output-dir "$OUT_DIR" --force
 
 if [ "$MAKE_DMG" -eq 1 ]; then
-  DMG_PATH="$OUT_DIR/TunnelDeck-6.0.1.dmg"
+  DMG_PATH="$OUT_DIR/TunnelDeck-6.0.2.dmg"
   rm -f "$DMG_PATH"
   STAGE="$(mktemp -d "${TMPDIR:-/tmp}/tunneldeck-dmg.XXXXXX")"
   trap 'rm -rf "$STAGE"' EXIT

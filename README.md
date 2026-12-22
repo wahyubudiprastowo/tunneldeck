@@ -1,6 +1,6 @@
 # TunnelDeck
 
-[![Version](https://img.shields.io/badge/version-6.0.1-6b8cff?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/version-6.0.2-6b8cff?style=flat-square)](#)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg?style=flat-square)](https://opensource.org/licenses/MIT)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078d4?style=flat-square)](#)
 [![Tests](https://github.com/wahyubudiprastowo/tunneldeck/actions/workflows/tests.yml/badge.svg)](https://github.com/wahyubudiprastowo/tunneldeck/actions/workflows/tests.yml)
@@ -20,8 +20,8 @@ ship it as your own work.
 
 | Platform | Installer | Notes |
 | --- | --- | --- |
-| Windows 10/11 x64 | [TunnelDeck-6.0.1-Setup.exe](https://github.com/wahyubudiprastowo/tunneldeck/releases/download/v6.0.1/TunnelDeck-6.0.1-Setup.exe) | Copies the app, creates Desktop/Start Menu shortcuts, registers the `TunnelDeck-Keeper` logon task and rewrites the `opencode` shims. Unsigned, so SmartScreen shows a prompt. |
-| macOS 12+ (Apple silicon) | [TunnelDeck-6.0.1.dmg](https://github.com/wahyubudiprastowo/tunneldeck/releases/download/v6.0.1/TunnelDeck-6.0.1.dmg) | Drag `TunnelDeck.app` to Applications. Ad-hoc signed but not notarized; right-click and choose **Open** the first time. |
+| Windows 10/11 x64 | [TunnelDeck-6.0.2-Setup.exe](https://github.com/wahyubudiprastowo/tunneldeck/releases/download/v6.0.2/TunnelDeck-6.0.2-Setup.exe) | Copies the app, creates Desktop/Start Menu shortcuts, registers the `TunnelDeck-Keeper` logon task and rewrites the `opencode` shims. Unsigned, so SmartScreen shows a prompt. |
+| macOS 12+ (Apple silicon) | [TunnelDeck-6.0.2.dmg](https://github.com/wahyubudiprastowo/tunneldeck/releases/download/v6.0.2/TunnelDeck-6.0.2.dmg) | Drag `TunnelDeck.app` to Applications. Ad-hoc signed but not notarized; right-click and choose **Open** the first time. |
 | Linux (systemd) | [install.sh](https://raw.githubusercontent.com/wahyubudiprastowo/tunneldeck/main/install.sh) | Terminal lane: Cloudflare WARP, systemd keeper/guard and an `opencode` shim. The desktop dashboard is Windows/macOS only for now. |
 
 All releases: [github.com/wahyubudiprastowo/tunneldeck/releases](https://github.com/wahyubudiprastowo/tunneldeck/releases).
@@ -58,7 +58,9 @@ All releases: [github.com/wahyubudiprastowo/tunneldeck/releases](https://github.
 - **IP renewal** — a toggle and a **Renew IP Now** button rotate the WARP
   registration and restart the active engine, on a configurable interval.
 - **OpenCode integration** — a PATH shim and a launch button route `opencode`
-  through `:41990` while the proxy is listening.
+  through `:41990` while the proxy is listening. On Windows, App Launcher can
+  run multiple OpenCode Desktop instances at once, each with an isolated
+  profile and its own dedicated proxy route.
 
 ## Tunnel modes
 

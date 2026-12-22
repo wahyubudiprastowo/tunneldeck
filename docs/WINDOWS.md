@@ -41,7 +41,7 @@ provisions `.venv-win` automatically.
 
 ## Installing (in place, keeps existing TunnelDeck state)
 
-Download `TunnelDeck-6.0.1-Setup.exe` from
+Download `TunnelDeck-6.0.2-Setup.exe` from
 [Releases](https://github.com/wahyubudiprastowo/tunneldeck/releases) and run it.
 The Setup EXE installs to
 `%LOCALAPPDATA%\opencode-unlimited\tunneldeck-app`, creates the Desktop/Start
@@ -71,12 +71,37 @@ OpenCode service proxy, and repairs the shims.
 - The keeper starts at logon; the dashboard's Tunnels page can Start/Restart/Stop it.
 - Proxy endpoint: `127.0.0.1:41990`. Apps launched from App Launcher inherit
   `HTTP_PROXY`/`HTTPS_PROXY`, so only those apps use the tunnel IP.
-- After choosing a tunnel, use **Reconnect OpenCode** on the Tunnels page to connect
+- After choosing a tunnel, use **Reconnect OpenCode** on the App Launcher page to connect
   OpenCode Desktop to that route. It checks that the local proxy listener is up, writes
   the current proxy into OpenCode's persistent `service.json` environment while
   preserving other settings, restarts OpenCode's background CLI service when available,
   then relaunches the Electron app with `--proxy-server`. Save work first: this button
   closes and reopens OpenCode so both processes take the new proxy settings.
+- **Multiple OpenCode instances with different exits** — on the App Launcher page, the
+  **OpenCode Instances (Different Proxies)** panel can run several OpenCode Desktop windows
+  at the same time. Instance 1 (`OpenCode 1`, primary) uses the normal shared profile and
+  the main proxy (`127.0.0.1:41990`). Each added instance gets:
+  - a dedicated local proxy listener hosted by the Keeper (`42100+`; the second instance
+    normally gets `42101`) pinned to the proxy URL you enter, for example
+    `socks5://127.0.0.1:9050` (Tor), `socks5://127.0.0.1:40081` (Xray), or any
+    `socks5://` / `http://` upstream. The route is fixed per instance and never advances
+    the primary proxy's shared pool index or falls back to a direct connection;
+  - an isolated profile folder under
+    `%LOCALAPPDATA%\opencode-unlimited\tunneldeck\opencode_profiles\<id>\` with its
+    own `APPDATA`/XDG config, data, state and `service.json`;
+  - its own OpenCode background-service port (`43100+`; the second instance normally
+    gets `43101`) and its own Chromium `--proxy-server`/environment proxy wiring.
+
+  Use **Launch** / **Relaunch** / **Stop** on each row to control that instance only;
+  rows also show the route label, listener state, PID, and an editable proxy URL.
+  Because extra profiles are isolated, sign in / configure providers once in each
+  new OpenCode window (or copy your provider config into that profile) — it does not
+  reuse the primary window's credentials. The primary **Reconnect OpenCode** button
+  and the generic App Launcher actions only touch the primary OpenCode instance and
+  leave isolated instances running. Removing an instance stops its processes and
+  deletes its entry from `config.json`; its profile folder is kept on disk.
+  This panel is Windows-only; the macOS dashboard hides it because macOS does not
+  yet launch isolated OpenCode profiles.
 - **Verify IP** reports success only when the TunnelDeck proxy itself reaches the egress
   check; a working direct PC connection no longer masks a dead selected tunnel.
 

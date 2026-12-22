@@ -65,6 +65,7 @@ class DeckDashboardAPI:
         import deck_tunnels
         import ouc_firewall
         import tor_manager
+        import zen_relay
         from ouc_common import RELAY_PORT, find_opencode_cli, find_opencode_desktop, find_warp_cli, get_warp_local_v6, model_relay_wired, warp_status
 
         cfg = deck_core.load_config()
@@ -111,6 +112,7 @@ class DeckDashboardAPI:
                 "relay_port": RELAY_PORT,
                 "relay_listening": deck_core.port_open(RELAY_PORT),
                 "relay_wired": model_relay_wired(),
+                "relay_supported": zen_relay.relay_wiring_supported(),
             },
             "config": cfg,
             "egress": egress,
@@ -369,11 +371,70 @@ class DeckDashboardAPI:
         from ouc_common import model_relay_wired
         if action == "wire":
             msg = zen_relay.wire_client()
-            return {"ok": model_relay_wired(), "message": msg}
+            skipped = msg.startswith("relay wiring skipped")
+            # Skipping is the correct outcome for OpenCode 2.5+, not a failure.
+            return {
+                "ok": skipped or model_relay_wired(),
+                "skipped": skipped,
+                "message": msg,
+            }
         if action == "unwire":
             msg = zen_relay.unwire_client()
             return {"ok": not model_relay_wired(), "message": msg}
         return {"ok": False, "message": f"Unknown relay action: {action}"}
+
+    def connect_opencode(self) -> dict:
+        """Restart OpenCode with the selected TunnelDeck route."""
+        import deck_core
+        from ouc_common import (
+            find_opencode_desktop,
+            find_opencode_desktop_cli,
+            opencode_command,
+            run_hidden,
+        )
+
+        app_path = find_opencode_desktop()
+        if not app_path:
+            return {
+                "ok": False,
+                "message": "OpenCode Desktop was not found. Install it or choose OpenCode.app in the App Launcher.",
+            }
+        # find_opencode_desktop returns the executable inside the bundle.
+        bundle = Path(app_path)
+        for parent in bundle.parents:
+            if parent.suffix.lower() == ".app":
+                bundle = parent
+                break
+        port = int(deck_core.load_config().get("proxy_port", deck_core.DECK_PROXY_PORT))
+        if not deck_core.port_open(port):
+            return {
+                "ok": False,
+                "message": (
+                    f"TunnelDeck proxy :{port} is offline. Start the Keeper and confirm "
+                    "the selected tunnel is running before restarting OpenCode."
+                ),
+            }
+        wired, wire_msg = deck_core.wire_opencode_service_proxy(port)
+        if not wired:
+            return {"ok": False, "message": wire_msg}
+
+        service_note = ""
+        # Stop the old service before the app quits, then let the app respawn it
+        # with the proxy environment the service file now carries.
+        cli_path = find_opencode_desktop_cli()
+        if cli_path:
+            try:
+                result = run_hidden(opencode_command(cli_path, ["service", "stop"]), timeout=15.0)
+                if result.returncode != 0:
+                    detail = (result.stderr or result.stdout or "").strip()
+                    service_note = " OpenCode service stop was not confirmed" + (f": {detail}" if detail else ".")
+            except Exception as exc:
+                service_note = f" OpenCode service stop failed: {exc}"
+        else:
+            service_note = " OpenCode desktop CLI was not found; the app proxy will still be applied."
+
+        ok, msg = deck_core.relaunch_app_through_proxy(str(bundle))
+        return {"ok": ok, "message": f"{msg} {wire_msg}{service_note}"}
 
     def desktop_brand_action(self, action: str) -> dict:
         import desktop_brand

@@ -55,6 +55,24 @@ class KeeperTaskXmlTests(unittest.TestCase):
         )
         self.assertEqual(calls[0][-1], "/F")
 
+    def test_installer_end_of_missing_task_does_not_abort_registration(self) -> None:
+        script = (ROOT / "install-windows-tunneldeck.ps1").read_text(encoding="utf-8")
+        # A fresh install has no task to end; bare schtasks under EAP=Stop
+        # throws before Register-ScheduledTask runs.
+        self.assertNotIn("schtasks /End /TN $task 2>$null", script)
+        self.assertIn('cmd.exe /c "schtasks /End /TN `"$task`" >nul 2>&1"', script)
+
+    def test_installer_owns_shortcuts_and_uninstall_removes_leftovers(self) -> None:
+        iss = (ROOT / "TunnelDeck.iss").read_text(encoding="utf-8")
+        ps1 = (ROOT / "install-windows-tunneldeck.ps1").read_text(encoding="utf-8")
+        self.assertIn("[switch]$NoShortcuts", ps1)
+        self.assertIn("if (-not $NoShortcuts)", ps1)
+        self.assertIn("-InPlace -NoLaunch -NoShortcuts", iss)
+        self.assertIn('Type: filesandordirs; Name: "{app}\\_internal"', iss)
+        self.assertIn("DelTree(ExpandConstant('{app}'), True, True, True)", iss)
+        self.assertIn('"{userdesktop}\\TunnelDeck.lnk"', iss)
+        self.assertIn('"{userprograms}\\TunnelDeck.lnk"', iss)
+
     def test_start_repairs_a_stopped_task_before_running_it(self) -> None:
         events: list[list[str]] = []
 

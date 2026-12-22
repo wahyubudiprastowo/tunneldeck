@@ -305,6 +305,139 @@ def _maybe_renew_ip(last_anchor: float) -> float:
     return time.time() - interval_sec + 60.0
 
 
+def _close_profile_listener(entry: dict) -> None:
+    srv = entry.get("server") if isinstance(entry, dict) else entry
+    if srv is None:
+        return
+    try:
+        srv.shutdown()
+    except Exception:
+        pass
+    try:
+        srv.server_close()
+    except Exception:
+        pass
+
+
+def _reconcile_opencode_profile_listeners(state: dict[str, dict]) -> None:
+    """Keep one fixed-route proxy listener per OpenCode instance in sync.
+
+    Every OpenCode profile that names its own upstream proxy gets a dedicated
+    local listener on the profile's port. The listener route is pinned to that
+    profile's config, so two OpenCode instances can run at once through two
+    different exits without touching the primary proxy's shared pool index.
+    Profiles without a custom proxy use the primary listener and need no entry.
+    """
+    try:
+        profiles = deck_core.get_opencode_profiles()
+    except Exception as exc:
+        append_log(deck_core.DECK_KEEPER_LOG, f"OpenCode profiles reload failed: {exc}")
+        return
+
+    desired: dict[str, dict] = {}
+    for profile in profiles:
+        pid = str(profile.get("id") or "default")
+        raw_proxy = str(profile.get("proxy") or "").strip()
+        if not raw_proxy:
+            continue
+        port = int(profile.get("port") or 0)
+        if port <= 0:
+            continue
+        try:
+            egress, route_label = deck_core.opencode_profile_egress(profile)
+        except Exception as exc:
+            append_log(deck_core.DECK_KEEPER_LOG, f"OpenCode profile {pid} route invalid: {exc}")
+            continue
+        if not egress:
+            continue
+        desired[pid] = {
+            "profile": profile,
+            "port": port,
+            "egress": egress,
+            "fingerprint": deck_core.opencode_profile_fingerprint(profile),
+            "route": route_label,
+        }
+
+    # Stop listeners whose profile was removed, switched back to the primary
+    # route, or whose upstream/port changed.
+    for pid in list(state.keys()):
+        current = state.get(pid) or {}
+        want = desired.get(pid)
+        if want is None:
+            _close_profile_listener(current)
+            state.pop(pid, None)
+            append_log(deck_core.DECK_KEEPER_LOG, f"OpenCode profile {pid} listener stopped")
+            continue
+        if (
+            str(current.get("fingerprint") or "") != want["fingerprint"]
+            or int(current.get("port") or 0) != want["port"]
+            or (current.get("server") is None)
+        ):
+            _close_profile_listener(current)
+            state.pop(pid, None)
+            append_log(
+                deck_core.DECK_KEEPER_LOG,
+                f"OpenCode profile {pid} listener restarting on :{want['port']} -> {want['route']}",
+            )
+
+    for pid, want in desired.items():
+        if pid in state:
+            profile = want["profile"]
+            entry = state[pid]
+            if not deck_core.port_open(want["port"]):
+                # The listener vanished (or was never bound); rebuild it below.
+                _close_profile_listener(entry)
+                state.pop(pid, None)
+                entry = None
+            if entry is not None:
+                published = deck_core.read_opencode_profile_proxy_state(profile)
+                if (
+                    str(published.get("fingerprint") or "") != want["fingerprint"]
+                    or int(published.get("port") or 0) != int(entry.get("port") or 0)
+                    or int(published.get("pid") or 0) != os.getpid()
+                ):
+                    try:
+                        deck_core.write_opencode_profile_proxy_state(
+                            profile,
+                            want["fingerprint"],
+                            int(entry.get("port") or want["port"]),
+                            want["route"],
+                        )
+                    except Exception:
+                        pass
+                continue
+        try:
+            srv, bound_port, _edge = zen_proxy.start_proxy_server(
+                want["port"],
+                egress=want["egress"],
+            )
+        except Exception as exc:
+            append_log(
+                deck_core.DECK_KEEPER_LOG,
+                f"OpenCode profile {pid} proxy :{want['port']} bind skipped: {exc}",
+            )
+            continue
+        state[pid] = {
+            "server": srv,
+            "fingerprint": want["fingerprint"],
+            "port": int(bound_port),
+            "route": want["route"],
+        }
+        try:
+            deck_core.write_opencode_profile_proxy_state(
+                want["profile"],
+                want["fingerprint"],
+                int(bound_port),
+                want["route"],
+            )
+        except Exception:
+            pass
+        append_log(
+            deck_core.DECK_KEEPER_LOG,
+            f"OpenCode profile {pid} proxy listening on 127.0.0.1:{bound_port} -> {want['route']}",
+        )
+
+
 def main() -> int:
     global _LOCK_HANDLE
     deck_core.ensure_deck_dirs()
@@ -335,6 +468,7 @@ def main() -> int:
 
     srv = None
     relay_srv = None
+    profile_listeners: dict[str, dict] = {}
     if model_relay_wired() and not deck_core.port_open(RELAY_PORT):
         try:
             relay_srv, rport = zen_relay.start_relay_server(RELAY_PORT)
@@ -347,6 +481,8 @@ def main() -> int:
         append_log(deck_core.DECK_KEEPER_LOG, f"deck_keeper started: proxy listening on 127.0.0.1:{bound_port} (edge={edge})")
     except Exception as exc:
         append_log(deck_core.DECK_KEEPER_LOG, f"failed to bind proxy on 127.0.0.1:{port}: {exc}")
+
+    _reconcile_opencode_profile_listeners(profile_listeners)
 
     backoff_idx = 0
     renew_anchor = 0.0
@@ -366,6 +502,10 @@ def main() -> int:
         for _ in range(10):
             if _STOP:
                 break
+            try:
+                _reconcile_opencode_profile_listeners(profile_listeners)
+            except Exception as exc:
+                append_log(deck_core.DECK_KEEPER_LOG, f"OpenCode profile reconcile error: {exc}")
             time.sleep(1.0)
 
     for s in (srv, relay_srv):
@@ -375,6 +515,9 @@ def main() -> int:
                 s.server_close()
             except Exception:
                 pass
+    for entry in list(profile_listeners.values()):
+        _close_profile_listener(entry)
+    profile_listeners.clear()
     append_log(deck_core.DECK_KEEPER_LOG, "deck_keeper stopped cleanly")
     return 0
 

@@ -705,10 +705,12 @@ def _open_pinned_any(
     raise ConnectionRefusedError(f"No Cloudflare edge answered ({last})") from last
 
 
-def _active_warp_scope() -> str:
+def _active_warp_scope(egress: dict | None = None) -> str:
     """Return the configured WARP scope, defaulting to the platform's safe mode."""
     default_scope = "tun" if sys.platform == "win32" else "isolated"
     try:
+        if egress is not None:
+            return str(egress.get("warp_scope", default_scope))
         from proxy_chain import get_egress_config
 
         return str(get_egress_config().get("warp_scope", default_scope))
@@ -720,8 +722,9 @@ def _open_warp_direct(
     clean_host: str,
     port: int,
     warp_state: _WarpState,
+    egress: dict | None = None,
 ) -> socket.socket:
-    scope = _active_warp_scope()
+    scope = _active_warp_scope(egress)
 
     is_strict = os.environ.get("OUC_STRICT_PROXY") == "1" or (LANE_DIR / "strict_proxy.flag").is_file()
     is_opencode_host = (
@@ -834,21 +837,26 @@ def _strict_mode() -> bool:
     ).is_file()
 
 
-def _direct_fallback_allowed() -> bool:
+def _direct_fallback_allowed(egress: dict | None = None) -> bool:
     """Direct dialling is a last resort, and only when no proxy is selected.
 
     On WARP the tunnel is the local uplink, so a direct dial is the same exit
     with the address intact. On Tor or a custom pool the user picked an
     identity: dialling the host directly would spend the local address the lane
     is not rotating, and the limit that came back would be charged to an exit
-    that never carried the request.
+    that never carried the request. An isolated per-profile listener passes
+    its own egress config so a broken upstream cannot leak direct.
     """
     if _strict_mode():
         return False
     try:
-        from proxy_chain import get_egress_config
+        if egress is not None:
+            cfg = egress
+        else:
+            from proxy_chain import get_egress_config
 
-        return str(get_egress_config().get("mode", "warp")) in ("warp", "clean")
+            cfg = get_egress_config()
+        return str(cfg.get("mode", "warp")) in ("warp", "clean")
     except Exception:
         return False
 
@@ -928,6 +936,7 @@ def _open_upstream(
     host: str,
     port: int,
     warp_state: _WarpState,
+    egress: dict | None = None,
 ) -> socket.socket:
     """Connect upstream through the active WARP, Tor, or custom route."""
     clean_host = host.strip("[]").lower()
@@ -939,7 +948,10 @@ def _open_upstream(
     try:
         from proxy_chain import get_egress_config, open_multi_egress_upstream
 
-        cfg = get_egress_config()
+        if egress is not None:
+            cfg = egress
+        else:
+            cfg = get_egress_config()
         mode = str(cfg.get("mode", "warp"))
         if mode in ("tor", "custom"):
             # The selected route owns the request. Falling through to the WARP
@@ -947,6 +959,8 @@ def _open_upstream(
             # rotating, and the wall that came back would be blamed on an exit
             # that never carried it.
             try:
+                if egress is not None:
+                    return open_multi_egress_upstream(host, port, None, cfg=egress)
                 return open_multi_egress_upstream(host, port, None)
             except Exception as exc:
                 raise ConnectionRefusedError(
@@ -957,7 +971,7 @@ def _open_upstream(
     except Exception:
         pass
 
-    return _open_warp_direct(clean_host, port, warp_state)
+    return _open_warp_direct(clean_host, port, warp_state, egress)
 
 
 def _rotation_in_progress() -> bool:
@@ -975,19 +989,32 @@ def _connect_upstream(
     host: str,
     port: int,
     warp_state: _WarpState,
+    egress: dict | None = None,
 ) -> socket.socket:
     """Open the configured route, holding through a rotation and then repairing.
 
     Reconnecting the tunnel is destructive to every live response stream, so the
     repair is deferred while another tunnel is active. While the guard is
     rotating, the route is down on purpose: waiting the rotation out turns a
-    hard connection failure into a short delay the client never sees.
+    hard connection failure into a short delay the client never sees. An
+    isolated per-profile listener carries its own fixed upstream and never
+    triggers WARP repair or waits for the primary route's rotation.
     """
     deadline = time.monotonic() + ROTATION_HOLD_SECONDS
     repair_deadline = time.monotonic() + RETRY_BUDGET_SECONDS
     repaired = False
     held = False
     attempts = 0
+    isolated = egress is not None
+    egress_mode = str((egress or {}).get("mode", "warp"))
+
+    def _may_hold_rotation() -> bool:
+        return not isolated and _rotation_in_progress()
+
+    def _may_repair_warp() -> bool:
+        if isolated:
+            return egress_mode in ("warp", "clean")
+        return True
 
     def hold() -> None:
         """Keep the request waiting while the tunnel is being replaced."""
@@ -999,13 +1026,17 @@ def _connect_upstream(
     while True:
         attempts += 1
         try:
-            sock = _open_upstream(host, port, warp_state)
+            sock = (
+                _open_upstream(host, port, warp_state, egress)
+                if egress is not None
+                else _open_upstream(host, port, warp_state)
+            )
         except Exception as exc:
-            if _rotation_in_progress() and time.monotonic() < deadline:
+            if _may_hold_rotation() and time.monotonic() < deadline:
                 hold()
                 time.sleep(ROTATION_POLL_SECONDS)
                 continue
-            if not repaired and _active_tunnels() == 0:
+            if not repaired and _active_tunnels() == 0 and _may_repair_warp():
                 repaired = True
                 if _repair_warp_tunnel(warp_state):
                     hold()
@@ -1020,7 +1051,7 @@ def _connect_upstream(
                 continue
             _record_event("connect_fail", f"{type(exc).__name__}: {exc}", host)
             raise
-        if _rotation_in_progress() and time.monotonic() < deadline:
+        if _may_hold_rotation() and time.monotonic() < deadline:
             # The tunnel answered but is about to be replaced: a new socket now
             # would land on the old IP and be reset mid-response anyway.
             hold()
@@ -1030,7 +1061,7 @@ def _connect_upstream(
         return sock
 
 
-def _make_handler(warp_state: _WarpState):
+def _make_handler(warp_state: _WarpState, egress: dict | None = None):
     class ProxyHandler(socketserver.StreamRequestHandler):
         # StreamRequestHandler defaults to a buffered rfile. That can swallow
         # the first TLS bytes after CONNECT headers and leaves the tunnel
@@ -1080,9 +1111,9 @@ def _make_handler(warp_state: _WarpState):
                         self._send_err(400, "Bad Request")
                         return
                 try:
-                    upstream = _connect_upstream(host, port, warp_state)
+                    upstream = _connect_upstream(host, port, warp_state, egress)
                 except Exception as exc:
-                    if not _direct_fallback_allowed():
+                    if not _direct_fallback_allowed(egress):
                         _record_event("error", f"CONNECT {host}:{port}: {exc}", host)
                         self._send_err(
                             503,
@@ -1124,9 +1155,9 @@ def _make_handler(warp_state: _WarpState):
                 path = f"{path}?{parsed.query}"
 
             try:
-                upstream = _connect_upstream(host, port, warp_state)
+                upstream = _connect_upstream(host, port, warp_state, egress)
             except Exception as exc:
-                if not _direct_fallback_allowed():
+                if not _direct_fallback_allowed(egress):
                     _record_event("error", f"HTTP {host}:{port}: {exc}", host)
                     self._send_err(
                         503,
@@ -1183,14 +1214,17 @@ def _make_handler(warp_state: _WarpState):
     return ProxyHandler
 
 
-def build_warp_state() -> tuple[_WarpState, str]:
+def build_warp_state(egress: dict | None = None) -> tuple[_WarpState, str]:
     """Build a WARP state for the active scope, reusing the pinned edge if set."""
     pinned_edge = os.environ.get("OUC_PIN_EDGE", "").strip()
-    scope = _active_warp_scope()
+    scope = _active_warp_scope(egress)
     egress_mode = "warp"
     try:
-        from proxy_chain import get_egress_config
-        egress_mode = str(get_egress_config().get("mode", "warp")).lower()
+        if egress is not None:
+            egress_mode = str(egress.get("mode", "warp")).lower()
+        else:
+            from proxy_chain import get_egress_config
+            egress_mode = str(get_egress_config().get("mode", "warp")).lower()
     except Exception:
         pass
 
@@ -1213,23 +1247,37 @@ def build_warp_state() -> tuple[_WarpState, str]:
     return _WarpState(pool=pool, initial_edge=chosen_edge, ttl=1.5), chosen_edge
 
 
-def start_proxy_server(port: int = 0) -> tuple[_ThreadedTCPServer, int, str]:
-    """Start the local CONNECT proxy in a background thread and return (server, port, edge)."""
-    warp_state, chosen_edge = build_warp_state()
-    handler = _make_handler(warp_state)
+def start_proxy_server(
+    port: int = 0,
+    egress: dict | None = None,
+) -> tuple[_ThreadedTCPServer, int, str]:
+    """Start the local CONNECT proxy in a background thread and return (server, port, edge).
+
+    Pass ``egress`` for an isolated per-app/profile listener with a fixed
+    upstream route. The primary keeper proxy leaves it ``None`` and follows the
+    active TunnelDeck egress.
+    """
+    warp_state, chosen_edge = build_warp_state(egress)
+    handler = _make_handler(warp_state, egress)
     try:
         srv = _ThreadedTCPServer(("127.0.0.1", port), handler)
     except OSError as exc:
         _record_event("bind_fail", f"127.0.0.1:{port}: {exc}")
         raise
     actual_port = srv.server_address[1]
-    _clear_fallback()
-    # A fresh proxy owns no tunnels; republishing zero clears the count left by
-    # the process it replaces so the guard does not wait on a phantom stream.
-    _publish_tunnel_count()
+    if egress is None:
+        _clear_fallback()
+        # A fresh proxy owns no tunnels; republishing zero clears the count left by
+        # the process it replaces so the guard does not wait on a phantom stream.
+        _publish_tunnel_count()
+    route_note = (
+        f"upstream={str(egress.get('custom_proxy', '') or egress.get('mode', ''))}"
+        if egress is not None
+        else f"edge={chosen_edge or 'isolated'}"
+    )
     _record_event(
         "start",
-        f"listening on 127.0.0.1:{actual_port} (edge={chosen_edge or 'isolated'})",
+        f"listening on 127.0.0.1:{actual_port} ({route_note})",
     )
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()

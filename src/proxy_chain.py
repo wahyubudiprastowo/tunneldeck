@@ -266,14 +266,20 @@ def _proxy_index(total: int) -> int:
     return idx % max(1, total)
 
 
-def get_current_proxy_spec() -> dict:
-    """Return the active custom proxy entry with type and credentials."""
-    cfg = get_egress_config()
+def get_current_proxy_spec(cfg: dict | None = None, index: int | None = None) -> dict:
+    """Return the active custom proxy entry with type and credentials.
+
+    A fixed per-profile route passes its own ``cfg`` and ``index`` so it never
+    advances the primary route's shared pool index.
+    """
+    if cfg is None:
+        cfg = get_egress_config()
     default_type = str(cfg.get("custom_type", "socks5")).lower()
     specs = parse_proxy_specs(
         cfg.get("custom_proxy", "127.0.0.1:10808"), default_type
     )
-    return specs[_proxy_index(len(specs))]
+    idx = _proxy_index(len(specs)) if index is None else int(index) % len(specs)
+    return specs[idx]
 
 
 def get_current_custom_proxy() -> tuple[str, int, int, int]:
@@ -553,9 +559,21 @@ def is_relay_mode(cfg: dict | None = None) -> bool:
     return all(s.get("type") == "relay" for s in specs)
 
 
-def open_multi_egress_upstream(host: str, port: int, warp_fallback_fn) -> socket.socket:
-    """Route an outbound connection according to the active egress mode with auto-healing and failover."""
-    cfg = get_egress_config()
+def open_multi_egress_upstream(
+    host: str,
+    port: int,
+    warp_fallback_fn,
+    cfg: dict | None = None,
+) -> socket.socket:
+    """Route an outbound connection according to the active egress mode with auto-healing and failover.
+
+    When ``cfg`` is supplied (an isolated per-app profile listener), its custom
+    proxy list is self-contained and never advances or reads the primary
+    route's shared pool index.
+    """
+    fixed_route = cfg is not None
+    if cfg is None:
+        cfg = get_egress_config()
     mode = cfg.get("mode", "warp")
 
     if mode == "tor":
@@ -605,8 +623,12 @@ def open_multi_egress_upstream(host: str, port: int, warp_fallback_fn) -> socket
         tries = max(1, len(specs))
         last_err = None
 
-        for _ in range(tries):
-            spec = get_current_proxy_spec()
+        for attempt in range(tries):
+            spec = (
+                get_current_proxy_spec(cfg, attempt)
+                if fixed_route
+                else get_current_proxy_spec()
+            )
             phost = spec["host"]
             pport = int(spec["port"])
             ptype = spec["type"]
@@ -676,8 +698,10 @@ def open_multi_egress_upstream(host: str, port: int, warp_fallback_fn) -> socket
                             )
                         except Exception:
                             pass
-            # If current node failed and we have more nodes, advance pool to next node
-            if len(specs) > 1:
+            # If current node failed and we have more nodes, advance pool to next node.
+            # A fixed per-profile route tries its own nodes without touching the
+            # shared primary pool index.
+            if len(specs) > 1 and not fixed_route:
                 advance_custom_proxy()
 
         # The same rule as Tor: a selected proxy never hands the request to the
